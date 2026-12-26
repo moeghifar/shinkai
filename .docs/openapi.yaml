@@ -1,0 +1,171 @@
+openapi: 3.1.0
+info:
+  title: Shinkai login API
+  version: 1.0.0-draft
+  description: |
+    Email and password in, session out. Paths are those of `sk.Mount(api.Group("/v1"))`.
+    With Fiber handlers you choose the paths, and the bodies stay the same.
+
+    Clients must decide on `code`. `title` is text for people and can be changed in the config.
+servers:
+  - url: /v1
+tags:
+  - name: login
+security: []
+paths:
+  /login:
+    post:
+      operationId: login
+      tags: [login]
+      summary: Log in
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        description: At most 8 KiB. Only these two fields, each once, with exactly these names.
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+            example: { email: budi@example.com, password: kopi hitam tanpa gula }
+      responses:
+        "200":
+          description: Signed in
+          headers:
+            Set-Cookie:
+              description: Cookie transport only (the default).
+              schema: { type: string }
+              example: __Host-shinkai=U4Y84b7YfGZ7GcVKnxT4AiAl5fXlC-T4joX9Vo4HyDc; expires=Thu, 31 Dec 2026 14:21:42 GMT; path=/; HttpOnly; secure; SameSite=Lax
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+              examples:
+                cookie: { value: { account_id: 01a2a86e-35a5-75fe-beb0-f4fdb681247b, expires_at: "2026-12-31T14:22:04.913516Z" } }
+                bearer: { value: { account_id: 01a2a86e-35a5-75fe-beb0-f4fdb681247b, expires_at: "2026-12-31T14:22:04.913516Z", token: U4Y84b7YfGZ7GcVKnxT4AiAl5fXlC-T4joX9Vo4HyDc } }
+        "400":
+          description: "`LOGIN-VALIDATION`: wrong format. `source.pointer` names the field when one is at fault."
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+        "401":
+          description: "`LOGIN-INVALID`: wrong password, disabled account, or (by default) unknown email."
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+        "403":
+          description: "`LOGIN-BANNED`: permanently blocked after too many failed logins, only when permanent bans are switched on; also sent for emails without an account. `LOGIN-FORBIDDEN`: cookie transport, and the request came from another site."
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+        "404":
+          description: "`LOGIN-NOT-FOUND`: only with `Show.Response` on."
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+        "429":
+          description: "`LOGIN-RATE-LIMITED`: too many requests from this IP, or this email is temporarily banned after too many failed logins."
+          headers:
+            Retry-After: { description: Seconds to wait., schema: { type: integer, minimum: 1 } }
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+        "500":
+          description: "`LOGIN-FAILED`. With `Show.Response` on: `LOGIN-UNEXPECTED`."
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+        "503":
+          description: "`LOGIN-BUSY`: no password-hashing slot in time. With `Show.Response` on also `LOGIN-INFRA`: the database failed."
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+  /session:
+    get:
+      operationId: getSession
+      tags: [login]
+      summary: Who is signed in
+      security: [{ cookie: [] }, { bearer: [] }]
+      responses:
+        "200":
+          description: Signed in
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionResponse" }
+        "401":
+          description: "`SESSION-INVALID`: missing, unknown, expired or revoked."
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+        "500":
+          description: "`SESSION-FAILED`"
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+  /logout:
+    post:
+      operationId: logout
+      tags: [login]
+      summary: Log out this device
+      description: Also answers 204 when there is no session, so it is safe to repeat.
+      security: [{ cookie: [] }, { bearer: [] }, {}]
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      responses:
+        "204": { description: Signed out. With cookies, the cookie is removed. }
+        "403":
+          description: "`LOGIN-FORBIDDEN`: cookie transport, and the request came from another site."
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+        "500":
+          description: "`SESSION-FAILED`: the session may still be valid. Try again."
+          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+components:
+  securitySchemes:
+    cookie: { type: apiKey, in: cookie, name: __Host-shinkai }
+    bearer: { type: http, scheme: bearer }
+  parameters:
+    Origin:
+      name: Origin
+      in: header
+      required: false
+      description: Set by browsers. With cookie transport it must match the request's own host.
+      schema: { type: string }
+  headers:
+    NoStore: { schema: { type: string, const: no-store } }
+  schemas:
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, maxLength: 254, description: "Printable ASCII. Surrounding spaces and letter case are ignored." }
+        password: { type: string, minLength: 1, description: "At most Password.MaxLen bytes (256). The minimum length applies when a password is set, not here." }
+    LoginResponse:
+      type: object
+      additionalProperties: false
+      required: [account_id, expires_at]
+      properties:
+        account_id: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time, pattern: "Z$" }
+        token: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: Bearer transport only. }
+    SessionResponse:
+      type: object
+      additionalProperties: false
+      required: [id, account_id, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        account_id: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time, pattern: "Z$" }
+    ErrorCode:
+      type: string
+      enum: [LOGIN-VALIDATION, LOGIN-RATE-LIMITED, LOGIN-INVALID, LOGIN-NOT-FOUND, LOGIN-FORBIDDEN, LOGIN-BANNED, LOGIN-INFRA, LOGIN-BUSY, LOGIN-UNEXPECTED, LOGIN-FAILED, SESSION-INVALID, SESSION-FAILED]
+    ErrorDocument:
+      type: object
+      additionalProperties: false
+      required: [errors]
+      properties:
+        errors:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [status, code, title]
+            properties:
+              id: { type: string, description: "Request id, when the app has one." }
+              status: { type: string, pattern: "^[45][0-9]{2}$" }
+              code: { $ref: "#/components/schemas/ErrorCode" }
+              title: { type: string }
+              source:
+                type: object
+                additionalProperties: false
+                required: [pointer]
+                properties: { pointer: { type: string, enum: [/email, /password] } }
+              meta:
+                type: object
+                additionalProperties: false
+                properties: { retry_after: { type: integer, minimum: 1 } }
