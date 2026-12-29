@@ -50,4 +50,4 @@ The rules and the SQL were tested in throwaway code on PostgreSQL 18. That code 
 | one 7-day token | 1-hour access token and a refresh token that works once, bound to the device |
 | keys in the config, changed by version | one master key from your secret manager or environment, the other keys encrypted in the database |
 | a ban blocks an email for everybody | counts per method; devices you used before have their own count |
-| a 1-second cache for sessions | no cache; ending a session works at once |
+| a 1-second cache for sessions | off by default, `cache.session_ttl`; without it, ending a session works at once on every server |

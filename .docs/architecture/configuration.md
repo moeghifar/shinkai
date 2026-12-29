@@ -173,6 +173,7 @@ It shows every block. The values are examples, not all of them defaults.
     "device_clock_skew": "5m",
     "aal2_max_age": "24h"
   },
+  "cache": { "session_ttl": "0s", "session_max": 100000 },
   "rate_limit": {
     "login_per_ip": "100/1m",
     "login_failures_per_ip": "50/10m",
@@ -242,6 +243,7 @@ It shows every block. The values are examples, not all of them defaults.
 | `methods` | settings of each method; a method without settings can't be used | [Throttle](#throttle) |
 | `mfa` | who needs MFA, which methods count, the grace period for existing users | [Adding a method](../modules/login/pin-and-mfa.md#adding-a-missing-pin-or-mfa-method) |
 | `session` | lifetimes, devices per type | [Session](../modules/session/README.md) |
+| `cache` | sessions in memory, off by default | [Session cache](../modules/session/README.md#session-cache) |
 | `rate_limit` | requests per IP | [Limits](security.md#limits) |
 | `delivery` | how mails, SMS and WhatsApp messages are sent | [Messages](../modules/messages/README.md) |
 | `notices` | which security notices are sent | [Messages](../modules/messages/README.md) |
@@ -264,6 +266,8 @@ It shows every block. The values are examples, not all of them defaults.
 | `session.access_ttl`, `max_age` | `1h`, `168h` | access token, whole session |
 | `session.max_devices` | 1 web, 1 mobile | up to 100 |
 | `session.aal2_max_age` | `24h` | how long MFA counts |
+| `cache.session_ttl` | `0s` | 0 to 60 seconds. Above 0, a session ended on another server works up to this long |
+| `cache.session_max` | `100000` | most sessions in memory, per server; 1 to 10,000,000 |
 
 ### Identity
 
@@ -315,4 +319,5 @@ Allowed, but weaker:
 - one option with `mfa: "required"` while another way in has neither that nor a passkey or device lock
 - MFA without passkey or device lock
 - a needed notice is switched off, `help` is empty, or notices can happen but no mail is set up
+- `cache.session_ttl` is above `0s`: a session ended on another server, by a command or with SQL works up to this long
 - `min_answer_time` is shorter than checking a password in your current form. For imported forms, the warning comes when you import: from a third of `min_answer_time`, because several requests at once wait for each other

@@ -26,6 +26,7 @@ type Settings struct {
 	Methods        MethodSettings               `json:"methods"`
 	MFA            MFASettings                  `json:"mfa"`
 	Session        SessionSettings              `json:"session"`
+	Cache          CacheSettings                `json:"cache"`
 	RateLimit      RateLimitSettings            `json:"rate_limit"`
 	Delivery       DeliverySettings             `json:"delivery"`
 	Notices        NoticeSettings               `json:"notices"`
@@ -183,6 +184,12 @@ type SessionSettings struct {
 	AAL2MaxAge      Duration       `json:"aal2_max_age"`
 }
 
+// CacheSettings: found sessions in the memory of this server. 0s = off.
+type CacheSettings struct {
+	SessionTTL Duration `json:"session_ttl"`
+	SessionMax int      `json:"session_max"`
+}
+
 type RateLimitSettings struct {
 	LoginPerIP              Rate `json:"login_per_ip"`
 	LoginFailuresPerIP      Rate `json:"login_failures_per_ip"`
@@ -333,6 +340,7 @@ func allDefaults() *Settings {
 		MFA: MFASettings{Mode: "optional", Confirm: "auto", Migration: &MigrationSettings{GraceDays: 14, GraceLogins: 5}},
 		Session: SessionSettings{AccessTTL: 1 * h, MaxAge: 168 * h, RetryWindow: 60 * s, MaxDevices: map[string]int{"web": 1, "mobile": 1},
 			DeviceClockSkew: 5 * m, AAL2MaxAge: 24 * h},
+		Cache: CacheSettings{SessionMax: 100_000},
 		RateLimit: RateLimitSettings{
 			LoginPerIP: Rate{100, time.Minute}, LoginFailuresPerIP: Rate{50, 10 * time.Minute}, LoginPerIPAndIdentifier: Rate{3, time.Minute},
 			RefreshPerIP: Rate{300, time.Minute}, CodesPerIP: Rate{10, time.Minute},
@@ -461,6 +469,8 @@ func (s *Settings) numbers() []settingRange {
 		{"session.max_devices.mobile", s.Session.MaxDevices["mobile"], 1, 100},
 		{"session.device_clock_skew", s.Session.DeviceClockSkew, 30 * sec, 15 * min},
 		{"session.aal2_max_age", s.Session.AAL2MaxAge, min, 7 * day},
+		{"cache.session_ttl", s.Cache.SessionTTL, 0 * sec, min},
+		{"cache.session_max", s.Cache.SessionMax, 1, 10_000_000},
 		{"delivery.queue.workers", s.Delivery.Queue.Workers, 1, 64},
 		{"delivery.queue.lease", s.Delivery.Queue.Lease, 30 * sec, hour},
 		{"delivery.queue.max_per_minute", s.Delivery.Queue.MaxPerMinute, 1, 100_000},
@@ -641,6 +651,9 @@ func (s *Settings) check() (warnings []string, err error) {
 	}
 	if s.Session.AccessTTL > s.Session.MaxAge {
 		c.bad("session.access_ttl", "can't be longer than session.max_age")
+	}
+	if ttl := s.Cache.SessionTTL; ttl > 0 {
+		warn("cache.session_ttl", fmt.Sprintf("a session ended on another server, by a command or with SQL works up to %v longer here", ttl.D()))
 	}
 
 	if len(s.I18n.Locales) == 0 {

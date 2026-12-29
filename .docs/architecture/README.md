@@ -46,7 +46,8 @@ This page explains what Shinkai is for, how the code is organised, and why. The 
 | Database access | `jackc/pgx/v5`; Bun as an optional package | 5.14.1 |
 | HTTP | `gofiber/fiber/v3` through `moeghifar/libgo` (`xttp`, `xerr`, `envy`, `climd`) | 3.8.0, 0.6.5 |
 | Encryption, password hashes | `moeghifar/mainecoon` and Go's `crypto/*` | 0.2.4 |
-| Counters in memory. Nothing of the login is cached | `maypok86/otter/v2` | 2.4.0 |
+| Counters in memory, and sessions if you turn on the [session cache](../modules/session/README.md#session-cache). Nothing of the login is cached | `maypok86/otter/v2` | 2.4.0 |
+| One query for equal reads at the same time | `golang.org/x/sync` | 0.25.0 |
 | Identity check | `santhosh-tekuri/jsonschema/v6` | 6.0.3 |
 | OIDC client | `coreos/go-oidc/v3`, `golang.org/x/oauth2` | 3.22.0, 0.38.0 |
 | Passkeys | `go-webauthn/webauthn` | 0.18.2 |
@@ -117,6 +118,7 @@ pkg/                       package shinkai: the only import
   otp.go  notice.go  messenger.go  sender_smtp.go  sender_api.go  templates/
   identity.go  protect.go  login fields; keys and encryption
   http.go  http_guard.go   Mount, Fiber handlers, RequireSession
+  cache.go                 equal reads share one query; the session cache
   store.go  store_pgx.go  migrate.go  shinkai_bootstrap.sql
 examples/                  xttp, fiber, direct, web page, command line client
 test/                      the running service: every flow, load, attacks
@@ -150,7 +152,7 @@ It uses the package like everyone else, without private shortcuts. It reads the 
 | Only 200 means signed in | an app can't mistake a half-finished login for a complete one | 200 with a "needs MFA" flag |
 | The server decides the next step | a client can't skip or swap steps | the client says which step it does |
 | One row per running login | every step, passkey answer and OIDC `state` works once | an encrypted ticket that isn't stored: could be used twice |
-| Random tokens, checked in the database | a session can be ended at once | JWT: no lookup, but hard to withdraw |
+| Random tokens, checked in the database | a session can be ended at once, or within `cache.session_ttl` on other servers | JWT: no lookup, but hard to withdraw |
 | Refresh token bound to a device key | a stolen refresh token alone is useless | refresh token only |
 | PBKDF2 by default | NIST-approved, needs almost no memory | Argon2id is only read, for imported users. bcrypt reads only 72 bytes |
 | Password hashes are encrypted | the key can be changed without new passwords | an HMAC with the key: a change needs every password again |

@@ -89,6 +89,6 @@ func (x *Sessions) Check(ctx context.Context, token string) (info *SessionInfo, 
 	if r.MFAProvedAt == nil || r.Now.Sub(*r.MFAProvedAt) > set.AAL2MaxAge.D() {
 		level = 1
 	}
-	return &SessionInfo{SessionID: r.ID, AccountID: r.AccountID, DeviceType: r.DeviceType, Methods: r.Methods, AAL: level,
+	return &SessionInfo{SessionID: r.ID, AccountID: r.AccountID, DeviceType: r.DeviceType, Methods: slices.Clone(r.Methods), AAL: level,
 		ExpiresAt: r.ExpiresAt.UTC(), RefreshUntil: r.CreatedAt.Add(set.MaxAge.D()).UTC()}, nil
 }

@@ -31,7 +31,7 @@ The login was attacked on paper from every position: nothing, only the email, th
 | Steal the database | personal data, secrets and hashes are encrypted; tokens are hashes; of codes there is nothing |
 | Swap encrypted values in the database | bound to table, field and account |
 | Read logs | no passwords, PINs, codes, tokens or personal data |
-| Keep a session after a password change | `session_version` ends all sessions and running logins |
+| Keep a session after a password change | `session_version` ends all sessions and running logins; with the session cache, on other servers within `cache.session_ttl` |
 
 ## What stays a risk
 
@@ -58,6 +58,7 @@ These are known and accepted.
 | **Running server or master key taken over** | it must read the data to work | keep the key in a secret manager |
 | **Infected or unlocked phone** | it is the person's device | short sessions, PIN in the app |
 | **Botnet with stolen passwords** | few tries from each IP | MFA; watch the events |
+| **An ended session still works for a moment**, with `cache.session_ttl` above `0s` | other servers have it in memory, for 60 seconds at most | `0s`, the default |
 | **Libraries** | mainecoon has no outside audit; Go's own mail and HTTP code | updates, weekly scan |
 
 ## Tests
@@ -109,5 +110,5 @@ In December 2026 an earlier version of this design was compared with 17 open-sou
 | `Migrate` doesn't know the installed version | `shinkai_migrations` |
 | 1000 logins a minute per IP is loose | 100, and 50 wrong ones in 10 minutes |
 | clients could treat every success as signed in | only 200 is, unfinished is 202 |
-| remove the caches, and the stored IP and browser name | removed |
+| remove the caches, and the stored IP and browser name | removed. A session cache came back as a setting, off by default |
 | finding accounts by email, checking the old password, sign out everywhere, admin commands | in the [account module](modules/account/README.md) or later |

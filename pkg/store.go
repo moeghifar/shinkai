@@ -14,6 +14,8 @@ var ErrNoRow = errors.New("shinkai: no row")
 // Store is SQL only: every method is one statement, on data that is already hashed or encrypted.
 // Every rule is in the usecases. Every time comes from the clock of the database.
 //
+// Outside of Tx, equal reads at the same time share one call. Its context has a time limit, but no values of a caller.
+//
 // The interface is not stable before version 1.0.
 type Store interface {
 	// Tx runs fn in one READ COMMITTED transaction. An error rolls back.

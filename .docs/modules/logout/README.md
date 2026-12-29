@@ -12,7 +12,7 @@ End the session of this device, for real: the tokens are deleted in the database
 | 403 `ORIGIN-FORBIDDEN` | request from another website |
 | 500 `SESSION-FAILED` | the database failed. The cookies are kept, otherwise the person would believe they are signed out |
 
-- It works at once on every server, because there is no session cache.
+- It works at once on every server. With the [session cache](../session/README.md#session-cache), other servers may accept the access token up to `cache.session_ttl` longer.
 - It is a `POST`, so a link or image on another page can't sign anyone out.
 - The device stays known for 90 days, so its own counts keep working. Signing out a device **from another one** also forgets it.
 - Other devices stay signed in. A new password or status signs out all of them.
@@ -21,7 +21,7 @@ End the session of this device, for real: the tokens are deleted in the database
 
 | # | Test |
 |---|---|
-| 1 | After a logout, both tokens are refused at once, on every server |
+| 1 | After a logout, both tokens are refused at once, on every server. With the session cache: on other servers after `session_ttl` at the latest |
 | 2 | Logging out twice, or without a session, gives 204 |
 | 3 | The person's other devices stay signed in |
 | 4 | A request from another website gives 403, and the session keeps working |

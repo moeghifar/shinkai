@@ -49,7 +49,7 @@ func New(ctx context.Context, c Config) (*Shinkai, error) {
 	if c.Store == nil {
 		return nil, errors.New("shinkai: Config.Store is missing")
 	}
-	s := &Shinkai{set: c.Settings, store: c.Store, onEvent: c.OnEvent, log: cmp.Or(c.Logger, slog.Default())}
+	s := &Shinkai{set: c.Settings, onEvent: c.OnEvent, log: cmp.Or(c.Logger, slog.Default())}
 	if s.set == nil {
 		s.set = DefaultSettings()
 	}
@@ -66,6 +66,7 @@ func New(ctx context.Context, c Config) (*Shinkai, error) {
 	if s.keys, err = loadKeys(ctx, c.Store, c.MasterKey, c.PreviousMasterKey); err != nil {
 		return nil, err
 	}
+	s.store = newReads(c.Store, s.set.Cache)
 	m := s.set.Methods
 	pw := m.Password
 	if pw == nil { // a PIN needs the hasher too

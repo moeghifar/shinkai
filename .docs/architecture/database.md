@@ -38,6 +38,7 @@ erDiagram
 - `shinkai_attempts` and `shinkai_otp` also have rows for addresses without an account. Otherwise a missing block would reveal that nobody has this address.
 - **Two version numbers** in `shinkai_accounts`: `session_version` goes up with a new password or status and ends all sessions. `login_version` also goes up when an identifier, PIN, MFA method or OIDC link changes, and ends the other running logins.
 - **Status** is what people decide. Blocks after wrong tries are in `shinkai_attempts`. `locked_until` is only for display, so a block that ends can never lift a suspension.
+- **If you change the status with your own SQL**, running servers with a [session cache](../modules/session/README.md#session-cache) notice it after `cache.session_ttl` at the latest.
 
 | `status` | Set by | Login and sessions |
 |---|---|---|

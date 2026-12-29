@@ -125,7 +125,7 @@ func TestDefaults(t *testing.T) {
 		"mfa":{"migration":{"since":"2027-01-15"}}}`)
 	full.Methods.Password.Blocklist = nil
 	for name, p := range map[string][2]any{
-		"methods": {s.Methods, full.Methods}, "mfa": {s.MFA, full.MFA}, "session": {s.Session, full.Session}, "rate_limit": {s.RateLimit, full.RateLimit},
+		"methods": {s.Methods, full.Methods}, "mfa": {s.MFA, full.MFA}, "session": {s.Session, full.Session}, "cache": {s.Cache, full.Cache}, "rate_limit": {s.RateLimit, full.RateLimit},
 		"queue": {s.Delivery.Queue, full.Delivery.Queue}, "send": {s.Notices.Send, full.Notices.Send}, "i18n": {s.I18n, full.I18n}, "log": {s.Log, full.Log},
 		"email": {*s.Delivery.Email, EmailSettings{Type: "smtp", Port: 587, TLS: "starttls", ConnectTimeout: full.Delivery.Email.ConnectTimeout, SendTimeout: full.Delivery.Email.SendTimeout}},
 	} {
@@ -212,6 +212,11 @@ func TestRefused(t *testing.T) {
 		{"service_name", `"Toko\nBcc: x"`, "service_name"},
 
 		// numbers
+		{"cache.session_ttl", `"61s"`, "cache.session_ttl: must be from 0s to 1m0s"},
+		{"cache.session_ttl", `"-1s"`, "cache.session_ttl"},
+		{"cache.session_max", `0`, "cache.session_max: must be from 1 to 10000000"},
+		{"cache.session_max", `10000001`, "cache.session_max"},
+		{"cache.session_min", `1`, "settings: cache.session_min: unknown field"},
 		{"login.ticket_ttl", `"61m"`, "login.ticket_ttl"},
 		{"login.min_answer_time", `"0s"`, "login.min_answer_time"},
 		{"methods.identifier_password.min_len", `7`, "methods.identifier_password.min_len"},
@@ -420,6 +425,7 @@ func TestWarnings(t *testing.T) {
 		{"login.options", `[{"steps":["identifier_password"],"mfa":"required"},{"steps":["phone_otp","pin"]}]`, "login.options: MFA is required in one"},
 		{"notices.send.pin_added", `false`, "notices.send.pin_added"},
 		{"notices.help", `""`, "notices.help"},
+		{"cache.session_ttl", `"5s"`, "cache.session_ttl: a session ended on another server, by a command or with SQL works up to 5s longer here"},
 		{"delivery.email", `null`, "notices.send: notices can happen"},
 		{"delivery.email", `null`, "delivery.email: not set"},
 		{"delivery.sms", `null`, "delivery.sms: not set"},

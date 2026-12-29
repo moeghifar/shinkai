@@ -27,7 +27,7 @@ stateDiagram-v2
     Active --> Ended: refresh token stolen
 ```
 
-There is no session cache and no JWT. Ending a session works at once, on every server.
+There is no JWT: the database decides. Ending a session works at once, on every server, unless you turn on the [session cache](#session-cache).
 
 ## Check
 
@@ -70,6 +70,21 @@ WHERE s.access_hash = $1 AND s.expires_at > now() AND s.session_version = a.sess
   AND shinkai_account_status(a.status, a.status_until) = 'active';
 ```
 
+### Session cache
+
+Off by default. With `cache.session_ttl` above `0s`, up to 60 seconds, each server keeps the sessions it found in memory for that long, at most `cache.session_max` of them. Then most checks need no query.
+
+| A session is ended | `session_ttl: "0s"` | above `0s` |
+|---|---|---|
+| by Shinkai on this server | at once | at once |
+| on another server, by a command such as `account`, or with your own SQL, such as a suspension | at once | after `session_ttl` at the latest |
+
+- The time counts from the start of the query. Using the session doesn't make it longer.
+- A session never works after `expires_at`, and AAL2 ends on time.
+- Only found sessions are kept, by the hash of the token. "Not found" and errors are always asked again.
+
+**With or without the cache**, equal checks that arrive while one query runs share its answer. So a check that comes right after a change on another server can still get the answer of a query that started before it. That lasts as long as this one query, normally milliseconds, never more than 15 seconds. After a change by Shinkai on the same server, nobody joins an older query.
+
 ## Refresh
 
 > Outline. Built right after the login.
@@ -93,7 +108,7 @@ WHERE s.access_hash = $1 AND s.expires_at > now() AND s.session_version = a.sess
 | # | Test |
 |---|---|
 | 1 | Unknown, expired, replaced and signed-out tokens give the same answer |
-| 2 | No session survives a new password or status, also when a login runs at the same moment |
+| 2 | No session survives a new password or status, also when a login runs at the same moment. With the session cache: on other servers at most `session_ttl` |
 | 3 | Parallel logins never use more places than allowed |
 | 4 | A database error never lets anyone in |
 | 5 | `WithAAL(2)` refuses AAL1, and AAL2 older than `aal2_max_age` |
