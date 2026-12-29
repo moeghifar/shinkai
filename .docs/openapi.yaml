@@ -1,151 +1,1332 @@
-openapi: 3.1.0
+openapi: "3.1.0"
 info:
   title: Shinkai login API
-  version: 1.0.0-draft
+  version: "1.0.0-draft"
   description: |
-    Email and password in, session out. Paths are those of `sk.Mount(api.Group("/v1"))`.
-    With Fiber handlers you choose the paths, and the bodies stay the same.
+    Every way to log in uses the same calls. **Only 200 means signed in.** 202 means that something is missing: follow `next`.
 
-    Clients must decide on `code`. `title` is text for people and can be changed in the config.
+    Programs decide with `code`. `title` is text for people. New codes and fields may appear later.
+
+    Paths are those of `sk.Mount(api.Group("/v1"))`. Refresh and logout are an outline: settled when they are built, right after the login.
 servers:
-  - url: /v1
+- url: /v1
 tags:
-  - name: login
+- name: login
+- name: session
 security: []
 paths:
+  /login/options:
+    get:
+      operationId: loginOptions
+      tags:
+      - login
+      summary: What the login page can show
+      responses:
+        "200":
+          description: The same for everybody, in the order of the config
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Options'
+              examples:
+                example:
+                  value:
+                    first_steps:
+                    - identifier_password
+                    - email_otp
+                    - oidc:google
+                    - mfa_passkey
+                    identifiers:
+                    - email
+                    - phone
+                    phone_channels:
+                    - whatsapp
+                    - sms
   /login:
     post:
-      operationId: login
-      tags: [login]
-      summary: Log in
+      operationId: loginStart
+      tags:
+      - login
+      summary: First step
       parameters:
-        - $ref: "#/components/parameters/Origin"
+      - $ref: '#/components/parameters/Origin'
       requestBody:
         required: true
-        description: At most 8 KiB. Only these two fields, each once, with exactly these names.
+        description: At most 8 KiB, only these fields, each once.
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/LoginRequest" }
-            example: { email: budi@example.com, password: kopi hitam tanpa gula }
+            schema:
+              $ref: '#/components/schemas/FirstStep'
+            examples:
+              password:
+                value:
+                  method: identifier_password
+                  identifier: budi@example.com
+                  password: kopi hitam tanpa gula
+                  device:
+                    type: web
+                    key: Bkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
+                    signed_at: "2026-12-29T03:00:00Z"
+                    signature: ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
+              email_code:
+                value:
+                  method: email_otp
+                  identifier: budi@example.com
+                  locale: id
+                  device:
+                    type: web
+                    key: Bkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
+                    signed_at: "2026-12-29T03:00:00Z"
+                    signature: ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
+              google:
+                value:
+                  method: oidc:google
+                  device:
+                    type: web
+                    key: Bkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
+                    signed_at: "2026-12-29T03:00:00Z"
+                    signature: ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
       responses:
         "200":
           description: Signed in
           headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
             Set-Cookie:
-              description: Cookie transport only (the default).
-              schema: { type: string }
-              example: __Host-shinkai=U4Y84b7YfGZ7GcVKnxT4AiAl5fXlC-T4joX9Vo4HyDc; expires=Thu, 31 Dec 2026 14:21:42 GMT; path=/; HttpOnly; secure; SameSite=Lax
-            Cache-Control: { $ref: "#/components/headers/NoStore" }
+              description: '`web` only: `__Host-shinkai` (access token, `SameSite=Lax`) and `__Host-shinkai-refresh` (`SameSite=Strict`), both `HttpOnly; Secure; Path=/`.'
+              schema:
+                type: string
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/LoginResponse" }
+              schema:
+                $ref: '#/components/schemas/SignedIn'
               examples:
-                cookie: { value: { account_id: 01a2a86e-35a5-75fe-beb0-f4fdb681247b, expires_at: "2026-12-31T14:22:04.913516Z" } }
-                bearer: { value: { account_id: 01a2a86e-35a5-75fe-beb0-f4fdb681247b, expires_at: "2026-12-31T14:22:04.913516Z", token: U4Y84b7YfGZ7GcVKnxT4AiAl5fXlC-T4joX9Vo4HyDc } }
-        "400":
-          description: "`LOGIN-VALIDATION`: wrong format. `source.pointer` names the field when one is at fault."
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
-        "401":
-          description: "`LOGIN-INVALID`: wrong password, disabled account, or (by default) unknown email."
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
-        "403":
-          description: "`LOGIN-BANNED`: permanently blocked after too many failed logins, only when permanent bans are switched on; also sent for emails without an account. `LOGIN-FORBIDDEN`: cookie transport, and the request came from another site."
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
-        "404":
-          description: "`LOGIN-NOT-FOUND`: only with `Show.Response` on."
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
-        "429":
-          description: "`LOGIN-RATE-LIMITED`: too many requests from this IP, or this email is temporarily banned after too many failed logins."
+                web:
+                  value:
+                    session_id: "01a2bd04-0d9a-7e51-9bf4-1aa32cf62ba7"
+                    account_id: "01a2bd04-0d1c-7818-a1ac-6e7b4b920fbe"
+                    device_type: web
+                    methods:
+                    - identifier_password
+                    - mfa_authenticator
+                    aal: 2
+                    expires_at: "2026-12-29T04:00:00Z"
+                    refresh_until: "2027-01-05T03:00:00Z"
+                    refresh_nonce: ttttttttttttttttttttttttttttttttttttttttttt
+        "202":
+          description: Something is missing
           headers:
-            Retry-After: { description: Seconds to wait., schema: { type: integer, minimum: 1 } }
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Missing'
+              examples:
+                mfa:
+                  value:
+                    ticket: ttttttttttttttttttttttttttttttttttttttttttt
+                    expires_in: 900
+                    next:
+                      action: verify
+                      methods:
+                      - mfa_authenticator
+                      - recovery_code
+                code_sent:
+                  value:
+                    ticket: ttttttttttttttttttttttttttttttttttttttttttt
+                    expires_in: 900
+                    next:
+                      action: verify
+                      methods:
+                      - email_otp
+                    sent: true
+                    resend_after: 70
+                google:
+                  value:
+                    ticket: ttttttttttttttttttttttttttttttttttttttttttt
+                    expires_in: 900
+                    next:
+                      action: verify
+                      methods:
+                      - oidc:google
+                    redirect_url: https://accounts.google.com/o/oauth2/v2/auth?client_id=x
+        "400":
+          description: '`LOGIN-VALIDATION`: wrong input. For `/step` also `PIN-VALIDATION`: the new PIN is too simple.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "403":
+          description: '`ORIGIN-FORBIDDEN`, `LOGIN-METHOD-OFF`. `LOGIN-STEP-UNAVAILABLE` only after a correct password.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "429":
+          description: '`LOGIN-RATE-LIMITED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Retry-After:
+              description: Seconds to wait. Missing if only the app can end the block.
+              schema:
+                type: integer
+                minimum: 1
         "500":
-          description: "`LOGIN-FAILED`. With `Show.Response` on: `LOGIN-UNEXPECTED`."
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+          description: '`LOGIN-FAILED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
         "503":
-          description: "`LOGIN-BUSY`: no password-hashing slot in time. With `Show.Response` on also `LOGIN-INFRA`: the database failed."
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+          description: '`LOGIN-BUSY`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "401":
+          description: '`LOGIN-INVALID`: wrong password, unknown address, or the account may not log in. The answer doesn''t say which.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+  /login/challenge:
+    post:
+      operationId: loginChallenge
+      tags:
+      - login
+      summary: Send a code, or get the text to sign
+      parameters:
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/DeviceSignature'
+      requestBody:
+        required: true
+        description: ''
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChallengeRequest'
+            examples:
+              send_again:
+                value:
+                  ticket: ttttttttttttttttttttttttttttttttttttttttttt
+                  method: email_otp
+      responses:
+        "202":
+          description: On its way. The ticket stays the same
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Challenge'
+              examples:
+                sent:
+                  value:
+                    sent: true
+                    resend_after: 70
+                closed:
+                  value:
+                    sent: false
+                    resend_after: 41
+                device_lock:
+                  value:
+                    challenge: ttttttttttttttttttttttttttttttttttttttttttt
+        "400":
+          description: '`LOGIN-VALIDATION`: wrong input. For `/step` also `PIN-VALIDATION`: the new PIN is too simple.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "403":
+          description: '`ORIGIN-FORBIDDEN`, `LOGIN-STEP-UNAVAILABLE`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "429":
+          description: '`LOGIN-RATE-LIMITED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Retry-After:
+              description: Seconds to wait. Missing if only the app can end the block.
+              schema:
+                type: integer
+                minimum: 1
+        "500":
+          description: '`LOGIN-FAILED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "503":
+          description: '`LOGIN-BUSY`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "401":
+          description: '`LOGIN-EXPIRED`: ticket unknown, used or expired, or signed by another device. Start again.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+  /login/step:
+    post:
+      operationId: loginStep
+      tags:
+      - login
+      summary: One more step
+      parameters:
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/DeviceSignature'
+      requestBody:
+        required: true
+        description: At most 8 KiB; 16 KiB when a method is added.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NextStep'
+            examples:
+              pin:
+                value:
+                  ticket: ttttttttttttttttttttttttttttttttttttttttttt
+                  method: pin
+                  pin: "493027"
+              google:
+                value:
+                  ticket: ttttttttttttttttttttttttttttttttttttttttttt
+                  method: oidc:google
+                  code: "4/0Ab"
+                  state: ttttttttttttttttttttttttttttttttttttttttttt
+                  iss: https://accounts.google.com
+                  redirect_url: https://app.example.com/login/google
+      responses:
+        "200":
+          description: Signed in
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Set-Cookie:
+              description: '`web` only: `__Host-shinkai` (access token, `SameSite=Lax`) and `__Host-shinkai-refresh` (`SameSite=Strict`), both `HttpOnly; Secure; Path=/`.'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignedIn'
+              examples:
+                web:
+                  value:
+                    session_id: "01a2bd04-0d9a-7e51-9bf4-1aa32cf62ba7"
+                    account_id: "01a2bd04-0d1c-7818-a1ac-6e7b4b920fbe"
+                    device_type: web
+                    methods:
+                    - identifier_password
+                    - mfa_authenticator
+                    aal: 2
+                    expires_at: "2026-12-29T04:00:00Z"
+                    refresh_until: "2027-01-05T03:00:00Z"
+                    refresh_nonce: ttttttttttttttttttttttttttttttttttttttttttt
+                first_mfa_method:
+                  value:
+                    session_id: "01a2bd04-0d9a-7e51-9bf4-1aa32cf62ba7"
+                    account_id: "01a2bd04-0d1c-7818-a1ac-6e7b4b920fbe"
+                    device_type: web
+                    methods:
+                    - identifier_password
+                    - mfa_authenticator
+                    aal: 2
+                    expires_at: "2026-12-29T04:00:00Z"
+                    refresh_until: "2027-01-05T03:00:00Z"
+                    refresh_nonce: ttttttttttttttttttttttttttttttttttttttttttt
+                    recovery_codes:
+                    - example-code
+        "202":
+          description: Correct, but more is missing. The answer has a new ticket; the old one is dead
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Missing'
+              examples:
+                setup:
+                  value:
+                    ticket: ttttttttttttttttttttttttttttttttttttttttttt
+                    expires_in: 900
+                    next:
+                      action: setup
+                      methods:
+                      - mfa_authenticator
+                      - mfa_passkey
+        "400":
+          description: '`LOGIN-VALIDATION`: wrong input. For `/step` also `PIN-VALIDATION`: the new PIN is too simple.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "403":
+          description: '`ORIGIN-FORBIDDEN`, `LOGIN-STEP-UNAVAILABLE`, `OIDC-EMAIL-UNVERIFIED`, `OIDC-UNKNOWN`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "429":
+          description: '`LOGIN-RATE-LIMITED`, `PIN-RATE-LIMITED`, `MFA-RATE-LIMITED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Retry-After:
+              description: Seconds to wait. Missing if only the app can end the block.
+              schema:
+                type: integer
+                minimum: 1
+        "500":
+          description: '`LOGIN-FAILED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "503":
+          description: '`LOGIN-BUSY`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "401":
+          description: '`LOGIN-EXPIRED` or `PIN-LOCKED`: start again. `LOGIN-INVALID`, `LOGIN-CODE-INVALID`, `PIN-INVALID`, `MFA-INVALID`, `OIDC-FAILED`: wrong.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "409":
+          description: '`OIDC-EMAIL-EXISTS`: the email has an account that can''t be joined.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+  /login/setup:
+    post:
+      operationId: loginSetup
+      tags:
+      - login
+      summary: Start adding a PIN or MFA method that is needed but missing
+      description: Only when `next.action` is `setup`. Finish with `/login/step`.
+      parameters:
+      - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/DeviceSignature'
+      requestBody:
+        required: true
+        description: ''
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetupRequest'
+            examples:
+              authenticator:
+                value:
+                  ticket: ttttttttttttttttttttttttttttttttttttttttttt
+                  method: mfa_authenticator
+      responses:
+        "202":
+          description: What the client needs. The ticket stays the same
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Setup'
+              examples:
+                authenticator:
+                  value:
+                    secret: JBSWY3DPEHPK3PXP
+                    otpauth_url: otpauth://totp/Tokoku?secret=JBSWY3DPEHPK3PXP&issuer=Tokoku
+        "204":
+          description: '`pin`: nothing is needed. Send the new PIN to `/login/step`.'
+        "400":
+          description: '`LOGIN-VALIDATION`: wrong input. For `/step` also `PIN-VALIDATION`: the new PIN is too simple.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "403":
+          description: '`ORIGIN-FORBIDDEN`, `LOGIN-STEP-UNAVAILABLE`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "429":
+          description: '`LOGIN-RATE-LIMITED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Retry-After:
+              description: Seconds to wait. Missing if only the app can end the block.
+              schema:
+                type: integer
+                minimum: 1
+        "500":
+          description: '`LOGIN-FAILED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "503":
+          description: '`LOGIN-BUSY`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "401":
+          description: '`LOGIN-EXPIRED`: ticket unknown, used or expired, or signed by another device. Start again.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
   /session:
     get:
       operationId: getSession
-      tags: [login]
+      tags:
+      - session
       summary: Who is signed in
-      security: [{ cookie: [] }, { bearer: [] }]
+      security:
+      - cookie: []
+      - bearer: []
       responses:
         "200":
           description: Signed in
           headers:
-            Cache-Control: { $ref: "#/components/headers/NoStore" }
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/SessionResponse" }
+              schema:
+                $ref: '#/components/schemas/Session'
+              examples:
+                web:
+                  value:
+                    session_id: "01a2bd04-0d9a-7e51-9bf4-1aa32cf62ba7"
+                    account_id: "01a2bd04-0d1c-7818-a1ac-6e7b4b920fbe"
+                    device_type: web
+                    methods:
+                    - identifier_password
+                    - mfa_authenticator
+                    aal: 2
+                    expires_at: "2026-12-29T04:00:00Z"
+                    refresh_until: "2027-01-05T03:00:00Z"
         "401":
-          description: "`SESSION-INVALID`: missing, unknown, expired or revoked."
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+          description: '`SESSION-INVALID`, without saying why'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
         "500":
-          description: "`SESSION-FAILED`"
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+          description: '`SESSION-FAILED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+  /session/refresh:
+    post:
+      operationId: refreshSession
+      tags:
+      - session
+      summary: New tokens (outline)
+      description: '`web` sends the refresh cookie and no body, `mobile` the refresh token in the body. The device signs `refresh_nonce`. Details are settled when it is built.'
+      security:
+      - refresh_cookie: []
+      - {}
+      parameters:
+      - $ref: '#/components/parameters/Origin'
+      responses:
+        "200":
+          description: New tokens
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Set-Cookie:
+              description: '`web` only: `__Host-shinkai` (access token, `SameSite=Lax`) and `__Host-shinkai-refresh` (`SameSite=Strict`), both `HttpOnly; Secure; Path=/`.'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignedIn'
+        "401":
+          description: '`SESSION-INVALID`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "403":
+          description: '`ORIGIN-FORBIDDEN`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "500":
+          description: '`SESSION-FAILED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
   /logout:
     post:
       operationId: logout
-      tags: [login]
-      summary: Log out this device
-      description: Also answers 204 when there is no session, so it is safe to repeat.
-      security: [{ cookie: [] }, { bearer: [] }, {}]
+      tags:
+      - session
+      summary: End this session (outline)
+      description: Also 204 when there is no session.
+      security:
+      - cookie: []
+      - bearer: []
+      - {}
       parameters:
-        - $ref: "#/components/parameters/Origin"
+      - $ref: '#/components/parameters/Origin'
       responses:
-        "204": { description: Signed out. With cookies, the cookie is removed. }
+        "204":
+          description: Signed out. Cookies are removed.
         "403":
-          description: "`LOGIN-FORBIDDEN`: cookie transport, and the request came from another site."
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+          description: '`ORIGIN-FORBIDDEN`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
         "500":
-          description: "`SESSION-FAILED`: the session may still be valid. Try again."
-          content: { application/vnd.api+json: { schema: { $ref: "#/components/schemas/ErrorDocument" } } }
+          description: '`SESSION-FAILED`: the session may still work. Try again.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
 components:
   securitySchemes:
-    cookie: { type: apiKey, in: cookie, name: __Host-shinkai }
-    bearer: { type: http, scheme: bearer }
+    cookie:
+      type: apiKey
+      in: cookie
+      name: __Host-shinkai
+    refresh_cookie:
+      type: apiKey
+      in: cookie
+      name: __Host-shinkai-refresh
+    bearer:
+      type: http
+      scheme: bearer
   parameters:
     Origin:
       name: Origin
       in: header
       required: false
-      description: Set by browsers. With cookie transport it must match the request's own host.
-      schema: { type: string }
+      description: 'Needed for `web`: the own host or one of `trusted_origins`. Refused for `mobile`.'
+      schema:
+        type: string
+    DeviceSignature:
+      name: Device-Signature
+      in: header
+      required: true
+      description: 'ECDSA P-256 with SHA-256 over 2 lines. Line 1: the name of the call, such as `shinkai/v1/login/step`. Line 2: the SHA-256 of the body exactly as sent, as base64url.'
+      schema:
+        $ref: '#/components/schemas/Signature'
   headers:
-    NoStore: { schema: { type: string, const: no-store } }
+    NoStore:
+      schema:
+        type: string
+        const: no-store
   schemas:
-    LoginRequest:
+    Token:
+      type: string
+      pattern: ^[A-Za-z0-9_-]{43}$
+      description: "32 bytes, base64url"
+    Signature:
+      type: string
+      pattern: ^[A-Za-z0-9_-]{86}$
+      description: "64 bytes, base64url"
+    PublicKey:
+      type: string
+      pattern: ^B[A-Za-z0-9_-]{86}$
+      description: P-256, uncompressed, 65 bytes, base64url
+    Method:
+      type: string
+      pattern: ^(identifier_password|email_otp|phone_otp|pin|mfa_authenticator|mfa_passkey|mfa_device_lock|recovery_code|oidc:[a-z0-9_-]+)$
+    Device:
       type: object
       additionalProperties: false
-      required: [email, password]
+      required:
+      - type
+      - key
+      - signed_at
+      - signature
       properties:
-        email: { type: string, maxLength: 254, description: "Printable ASCII. Surrounding spaces and letter case are ignored." }
-        password: { type: string, minLength: 1, description: "At most Password.MaxLen bytes (256). The minimum length applies when a password is set, not here." }
-    LoginResponse:
+        type:
+          enum:
+          - web
+          - mobile
+        key:
+          $ref: '#/components/schemas/PublicKey'
+        signed_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        signature:
+          $ref: '#/components/schemas/Signature'
+          description: 'Over 5 lines: `shinkai/v1/login`, `method`, `identifier` as sent (empty if none), `type`, `signed_at`.'
+    Options:
       type: object
       additionalProperties: false
-      required: [account_id, expires_at]
+      required:
+      - first_steps
+      - identifiers
+      - phone_channels
       properties:
-        account_id: { type: string, format: uuid }
-        expires_at: { type: string, format: date-time, pattern: "Z$" }
-        token: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: Bearer transport only. }
-    SessionResponse:
+        first_steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/Method'
+          minItems: 1
+        identifiers:
+          type: array
+          items:
+            type: string
+        phone_channels:
+          type: array
+          items:
+            enum:
+            - sms
+            - whatsapp
+    FirstStep:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - method
+        - identifier
+        - password
+        - device
+        properties:
+          method:
+            const: identifier_password
+          identifier:
+            type: string
+            minLength: 1
+            maxLength: 320
+          password:
+            type: string
+            minLength: 1
+            description: At most `max_len` bytes.
+          device:
+            $ref: '#/components/schemas/Device'
+        title: identifier_password
+      - type: object
+        additionalProperties: false
+        required:
+        - method
+        - identifier
+        - device
+        properties:
+          method:
+            const: email_otp
+          identifier:
+            type: string
+            minLength: 1
+            maxLength: 320
+          locale:
+            type: string
+            maxLength: 35
+            description: An unknown language gives the default, with the same answer.
+          device:
+            $ref: '#/components/schemas/Device'
+        title: email_otp
+      - type: object
+        additionalProperties: false
+        required:
+        - method
+        - identifier
+        - channel
+        - device
+        properties:
+          method:
+            const: phone_otp
+          identifier:
+            type: string
+            minLength: 1
+            maxLength: 320
+          channel:
+            enum:
+            - sms
+            - whatsapp
+          locale:
+            type: string
+            maxLength: 35
+            description: An unknown language gives the default, with the same answer.
+          device:
+            $ref: '#/components/schemas/Device'
+        title: phone_otp
+      - type: object
+        additionalProperties: false
+        required:
+        - method
+        - device
+        properties:
+          method:
+            type: string
+            pattern: ^oidc:[a-z0-9_-]+$
+          device:
+            $ref: '#/components/schemas/Device'
+        title: oidc
+      - type: object
+        additionalProperties: false
+        required:
+        - method
+        - device
+        properties:
+          method:
+            const: mfa_passkey
+          device:
+            $ref: '#/components/schemas/Device'
+        title: mfa_passkey
+      - type: object
+        additionalProperties: false
+        required:
+        - method
+        - device
+        properties:
+          method:
+            const: mfa_device_lock
+          device:
+            $ref: '#/components/schemas/Device'
+        title: mfa_device_lock
+    NextStep:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - ticket
+        - method
+        - pin
+        properties:
+          ticket:
+            $ref: '#/components/schemas/Token'
+          method:
+            const: pin
+          pin:
+            type: string
+            pattern: ^[0-9]{4,12}$
+        title: pin
+      - type: object
+        additionalProperties: false
+        required:
+        - ticket
+        - method
+        - code
+        properties:
+          ticket:
+            $ref: '#/components/schemas/Token'
+          method:
+            const: mfa_authenticator
+          code:
+            type: string
+            pattern: ^[0-9]{6,8}$
+        title: mfa_authenticator
+      - type: object
+        additionalProperties: false
+        required:
+        - ticket
+        - method
+        - code
+        properties:
+          ticket:
+            $ref: '#/components/schemas/Token'
+          method:
+            const: email_otp
+          code:
+            type: string
+            pattern: ^[0-9]{6,8}$
+        title: email_otp
+      - type: object
+        additionalProperties: false
+        required:
+        - ticket
+        - method
+        - code
+        properties:
+          ticket:
+            $ref: '#/components/schemas/Token'
+          method:
+            const: phone_otp
+          code:
+            type: string
+            pattern: ^[0-9]{6,8}$
+        title: phone_otp
+      - type: object
+        additionalProperties: false
+        required:
+        - ticket
+        - method
+        - code
+        properties:
+          ticket:
+            $ref: '#/components/schemas/Token'
+          method:
+            const: recovery_code
+          code:
+            type: string
+            maxLength: 64
+        title: recovery_code
+      - type: object
+        additionalProperties: false
+        required:
+        - ticket
+        - method
+        - credential
+        properties:
+          ticket:
+            $ref: '#/components/schemas/Token'
+          method:
+            const: mfa_passkey
+          credential:
+            type: object
+            description: The answer of the browser (WebAuthn), as JSON.
+        title: mfa_passkey
+      - type: object
+        additionalProperties: false
+        required:
+        - ticket
+        - method
+        - credential_id
+        - signature
+        - signature_pq
+        properties:
+          ticket:
+            $ref: '#/components/schemas/Token'
+          method:
+            const: mfa_device_lock
+          credential_id:
+            $ref: '#/components/schemas/Token'
+          signature:
+            $ref: '#/components/schemas/Signature'
+          signature_pq:
+            type: string
+            pattern: ^[A-Za-z0-9_-]+$
+            description: ML-DSA-65
+            maxLength: 4412
+        title: mfa_device_lock
+      - type: object
+        additionalProperties: false
+        required:
+        - ticket
+        - method
+        - credential_id
+        - signature
+        - signature_pq
+        - public_key
+        - public_key_pq
+        properties:
+          ticket:
+            $ref: '#/components/schemas/Token'
+          method:
+            const: mfa_device_lock
+          credential_id:
+            $ref: '#/components/schemas/Token'
+          signature:
+            $ref: '#/components/schemas/Signature'
+          signature_pq:
+            type: string
+            pattern: ^[A-Za-z0-9_-]+$
+            description: ML-DSA-65
+            maxLength: 4412
+          public_key:
+            $ref: '#/components/schemas/PublicKey'
+          public_key_pq:
+            type: string
+            pattern: ^[A-Za-z0-9_-]+$
+            description: ML-DSA-65, 1952 bytes
+            maxLength: 2603
+        title: mfa_device_lock, when it is added
+      - type: object
+        additionalProperties: false
+        required:
+        - ticket
+        - method
+        - code
+        - state
+        - redirect_url
+        properties:
+          ticket:
+            $ref: '#/components/schemas/Token'
+          method:
+            type: string
+            pattern: ^oidc:[a-z0-9_-]+$
+          code:
+            type: string
+            maxLength: 4096
+          state:
+            $ref: '#/components/schemas/Token'
+          iss:
+            type: string
+          redirect_url:
+            type: string
+            format: uri
+        title: oidc
+    ChallengeRequest:
       type: object
       additionalProperties: false
-      required: [id, account_id, expires_at]
+      required:
+      - ticket
+      - method
       properties:
-        id: { type: string, format: uuid }
-        account_id: { type: string, format: uuid }
-        expires_at: { type: string, format: date-time, pattern: "Z$" }
+        ticket:
+          $ref: '#/components/schemas/Token'
+        method:
+          enum:
+          - email_otp
+          - phone_otp
+          - mfa_passkey
+          - mfa_device_lock
+        channel:
+          enum:
+          - sms
+          - whatsapp
+          description: '`phone_otp` only'
+    SetupRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - ticket
+      - method
+      properties:
+        ticket:
+          $ref: '#/components/schemas/Token'
+        method:
+          enum:
+          - pin
+          - mfa_authenticator
+          - mfa_passkey
+          - mfa_device_lock
+    Missing:
+      type: object
+      additionalProperties: false
+      required:
+      - ticket
+      - expires_in
+      - next
+      properties:
+        ticket:
+          $ref: '#/components/schemas/Token'
+        expires_in:
+          type: integer
+          minimum: 1
+        next:
+          type: object
+          additionalProperties: false
+          required:
+          - action
+          - methods
+          properties:
+            action:
+              enum:
+              - verify
+              - setup
+            methods:
+              type: array
+              items:
+                $ref: '#/components/schemas/Method'
+              minItems: 1
+        redirect_url:
+          type: string
+          format: uri
+          description: 'OIDC: open this at the provider.'
+        public_key:
+          type: object
+          description: 'Passkey: options for the browser.'
+        challenge:
+          $ref: '#/components/schemas/Token'
+        sent:
+          type: boolean
+          description: 'Codes: false = the sending place is closed, nothing was sent. The same for unknown addresses.'
+        resend_after:
+          type: integer
+          minimum: 0
+          description: 'Codes: seconds until the next one can be asked for.'
+    Challenge:
+      type: object
+      additionalProperties: false
+      required: []
+      properties:
+        public_key:
+          type: object
+          description: 'Passkey: options for the browser.'
+        challenge:
+          $ref: '#/components/schemas/Token'
+        sent:
+          type: boolean
+          description: 'Codes: false = the sending place is closed, nothing was sent. The same for unknown addresses.'
+        resend_after:
+          type: integer
+          minimum: 0
+          description: 'Codes: seconds until the next one can be asked for.'
+      minProperties: 1
+    Setup:
+      type: object
+      additionalProperties: false
+      required: []
+      properties:
+        secret:
+          type: string
+        otpauth_url:
+          type: string
+        public_key:
+          type: object
+        challenge:
+          $ref: '#/components/schemas/Token'
+        credential_id:
+          $ref: '#/components/schemas/Token'
+      minProperties: 1
+    Session:
+      type: object
+      additionalProperties: false
+      required:
+      - session_id
+      - account_id
+      - device_type
+      - methods
+      - aal
+      - expires_at
+      - refresh_until
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        account_id:
+          type: string
+          format: uuid
+        device_type:
+          enum:
+          - web
+          - mobile
+        methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/Method'
+          minItems: 1
+        aal:
+          enum:
+          - 1
+          - 2
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        refresh_until:
+          type: string
+          format: date-time
+          pattern: Z$
+    SignedIn:
+      type: object
+      additionalProperties: false
+      required:
+      - session_id
+      - account_id
+      - device_type
+      - methods
+      - aal
+      - expires_at
+      - refresh_until
+      - refresh_nonce
+      properties:
+        session_id:
+          type: string
+          format: uuid
+        account_id:
+          type: string
+          format: uuid
+        device_type:
+          enum:
+          - web
+          - mobile
+        methods:
+          type: array
+          items:
+            $ref: '#/components/schemas/Method'
+          minItems: 1
+        aal:
+          enum:
+          - 1
+          - 2
+        expires_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        refresh_until:
+          type: string
+          format: date-time
+          pattern: Z$
+        refresh_nonce:
+          $ref: '#/components/schemas/Token'
+        access_token:
+          $ref: '#/components/schemas/Token'
+          description: '`mobile` only'
+        refresh_token:
+          $ref: '#/components/schemas/Token'
+          description: '`mobile` only'
+        recovery_codes:
+          type: array
+          items:
+            type: string
+          description: Shown once, after the first MFA method was added.
+        mfa_setup:
+          type: object
+          additionalProperties: false
+          required:
+          - until
+          - logins_left
+          properties:
+            until:
+              type: string
+              format: date-time
+              pattern: Z$
+            logins_left:
+              type: integer
+              minimum: 0
+          description: Only in the grace period of existing users.
     ErrorCode:
       type: string
-      enum: [LOGIN-VALIDATION, LOGIN-RATE-LIMITED, LOGIN-INVALID, LOGIN-NOT-FOUND, LOGIN-FORBIDDEN, LOGIN-BANNED, LOGIN-INFRA, LOGIN-BUSY, LOGIN-UNEXPECTED, LOGIN-FAILED, SESSION-INVALID, SESSION-FAILED]
+      enum:
+      - LOGIN-VALIDATION
+      - LOGIN-INVALID
+      - LOGIN-CODE-INVALID
+      - LOGIN-EXPIRED
+      - LOGIN-METHOD-OFF
+      - LOGIN-STEP-UNAVAILABLE
+      - LOGIN-RATE-LIMITED
+      - LOGIN-BUSY
+      - LOGIN-FAILED
+      - ORIGIN-FORBIDDEN
+      - PIN-INVALID
+      - PIN-RATE-LIMITED
+      - PIN-LOCKED
+      - PIN-VALIDATION
+      - MFA-INVALID
+      - MFA-RATE-LIMITED
+      - MFA-REQUIRED
+      - OIDC-FAILED
+      - OIDC-EMAIL-UNVERIFIED
+      - OIDC-EMAIL-EXISTS
+      - OIDC-UNKNOWN
+      - SESSION-INVALID
+      - SESSION-FAILED
     ErrorDocument:
       type: object
       additionalProperties: false
-      required: [errors]
+      required:
+      - errors
       properties:
         errors:
           type: array
@@ -154,18 +1335,38 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [status, code, title]
+            required:
+            - status
+            - code
+            - title
             properties:
-              id: { type: string, description: "Request id, when the app has one." }
-              status: { type: string, pattern: "^[45][0-9]{2}$" }
-              code: { $ref: "#/components/schemas/ErrorCode" }
-              title: { type: string }
+              id:
+                type: string
+                description: Request id, when the app has one.
+              status:
+                type: string
+                pattern: ^[45][0-9]{2}$
+              code:
+                $ref: '#/components/schemas/ErrorCode'
+              title:
+                type: string
               source:
                 type: object
                 additionalProperties: false
-                required: [pointer]
-                properties: { pointer: { type: string, enum: [/email, /password] } }
+                required:
+                - pointer
+                properties:
+                  pointer:
+                    type: string
               meta:
                 type: object
                 additionalProperties: false
-                properties: { retry_after: { type: integer, minimum: 1 } }
+                required: []
+                properties:
+                  retry_after:
+                    type: integer
+                    minimum: 1
+                  server_time:
+                    type: string
+                    format: date-time
+                    pattern: Z$

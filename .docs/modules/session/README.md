@@ -1,175 +1,100 @@
 # Module: session
 
-- [Objective](#objective)
-- [API](#api)
-- [Go usage](#go-usage)
-- [Settings](#settings)
-- [Logic](#logic)
-- [Queries](#queries)
-- [Errors](#errors)
-- [Cleaning up](#cleaning-up)
-- [Security](#security)
+- [How a session lives](#how-a-session-lives)
+- [Check](#check)
+- [Refresh](#refresh)
+- [Devices](#devices)
 - [Acceptance tests](#acceptance-tests)
 
-## Objective
+## How a session lives
 
-Tell who is signed in, quickly enough to do it on every request. The same check protects your own pages.
+A session starts with a complete [login](../login/README.md#creating-the-session). It has two tokens, both 32 random bytes:
 
-A session starts with a [login](../login/README.md) and ends in one of these ways:
+| Token | Lives | Used for |
+|---|---|---|
+| access token | 1 hour | every request |
+| refresh token | until 7 days after the login, works once | a new pair of tokens |
 
 ```mermaid
 stateDiagram-v2
     direction LR
-    [*] --> Active: login
+    [*] --> Active: login complete
+    Active --> Active: refresh
     Active --> Ended: logout
-    Active --> Ended: expires_at reached
-    Active --> Ended: password changed
-    Active --> Ended: account status changed
-    Active --> Ended: account deleted
-    Ended --> [*]: row deleted
+    Active --> Ended: 7 days after login
+    Active --> Ended: new password or status
+    Active --> Ended: place taken by a new device
+    Active --> Ended: refresh token stolen
 ```
 
-## API
+There is no session cache and no JWT. Ending a session works at once, on every server.
 
-### Request
+## Check
 
-`GET /v1/session`, without a body. The cookie or the bearer token identifies the session.
-
-```http
-GET /v1/session
-Cookie: __Host-shinkai=<43 characters>
-```
-
-### Response: 200
-
-| Field | Type | Meaning |
-|---|---|---|
-| `id` | UUID | the session |
-| `account_id` | UUID | who is signed in |
-| `expires_at` | time | end of the session |
+`GET /v1/session`, with the cookie or `Authorization: Bearer`.
 
 ```http
 HTTP/1.1 200 OK
-Cache-Control: no-store
 
-{"id":"01a2a86e-9c1f-7d02-8a55-0f3b9f6f2f11","account_id":"01a2a86e-35a5-75fe-beb0-f4fdb681247b","expires_at":"2026-12-31T14:22:04.913516Z"}
+{
+  "session_id": "01a2bd04-0d9a-7e51-9bf4-1aa32cf62ba7",
+  "account_id": "01a2bd04-0d1c-7818-a1ac-6e7b4b920fbe",
+  "device_type": "web",
+  "methods": ["identifier_password", "mfa_authenticator"],
+  "aal": 2,
+  "expires_at": "2026-12-29T04:00:00Z",
+  "refresh_until": "2027-01-05T03:00:00Z"
+}
 ```
 
-### Response: not signed in
+Otherwise 401 `SESSION-INVALID`, without saying why. A database failure is 500 `SESSION-FAILED` and never counts as signed in.
 
-```http
-HTTP/1.1 401 Unauthorized
-Content-Type: application/vnd.api+json
-Cache-Control: no-store
+**What is checked:** the hash of the token, `expires_at`, `session_version`, the status of the account, and that the place is within `max_devices`. AAL2 older than `aal2_max_age` is shown as 1.
 
-{"errors":[{"status":"401","code":"SESSION-INVALID","title":"Not signed in"}]}
-```
-
-## Go usage
-
-| Way | Code |
+| You want | Code |
 |---|---|
-| xttp | included in `sk.Mount(...)` |
-| Fiber | `app.Get("/sesi", sk.SessionHandler())` |
-| Protect a page | `app.Get("/profil", sk.RequireSession(), handler)`, then `shinkai.SessionFrom(c)` |
-| Protect a sensitive action | `sk.RequireSession(shinkai.WithFresh())` |
-| Direct | `sk.Session.Check(ctx, token)` |
+| protect a page | `app.Get("/profil", sk.RequireSession(), handler)`, then `shinkai.SessionFrom(c)` |
+| ask for MFA | `sk.RequireSession(shinkai.WithAAL(2))` |
+| check it yourself | `sk.Session.Check(ctx, token)` |
 
-```go
-// a page that needs a signed-in user
-app.Get("/profil", sk.RequireSession(), func(c fiber.Ctx) error {
-	s, _ := shinkai.SessionFrom(c)
-	return c.JSON(fiber.Map{"account_id": s.AccountID})
-})
+`RequireSession` says **who** the person is. What they may do is up to your code.
 
-// a sensitive action: skip the 1-second cache
-app.Post("/transfer", sk.RequireSession(shinkai.WithFresh()), func(c fiber.Ctx) error {
-	return c.SendStatus(fiber.StatusAccepted)
-})
-```
-
-`RequireSession` answers with 401 itself, so your handler only runs for signed-in users. It says **who** the user is. What that user may do is up to your code. It also doesn't refuse [requests from other subdomains](../../architecture/security.md#requests-from-other-sites).
-
-## Settings
-
-| Setting | Default | Change it for |
-|---|---|---|
-| `Session.TTL` | 7 days, at most 30 | the project, or a login route or call with `WithTTL` |
-| `Session.Transport` | `Cookie` | the project |
-| `Cache.TTL` | 1 second | the project, or skip it for one route or call with `WithFresh()` |
-
-## Logic
-
-1. Read the token from the configured place only: the cookie or the `Authorization` header. It must be exactly 43 valid characters.
-2. Hash it with SHA-256 and look it up, through the [cache](../../architecture/database.md#cache).
-3. The session must not be expired, and the account must be active.
-
-**Good to know**
-- **A session has a fixed end.** Using it does not extend it, so a stolen token can't live forever.
-- Measured on one machine: about 0.24 microseconds from the cache, 39 without.
-- After a logout, other servers may accept the session for up to 1 more second. Use `WithFresh()` where that matters.
-
-## Queries
+**The query.** `$1` is the token hash, `$2` and `$3` are the places for web and mobile.
 
 ```sql
-SELECT s.id, s.account_id, s.created_at, s.expires_at
+SELECT s.id, s.account_id, s.device_type, s.methods, s.aal, s.mfa_proved_at, s.created_at, s.expires_at
 FROM shinkai_sessions s
 JOIN shinkai_accounts a ON a.id = s.account_id
-WHERE s.token_hash = $1 AND s.expires_at > now() AND a.status = 'active';
+WHERE s.access_hash = $1 AND s.expires_at > now() AND s.session_version = a.session_version
+  AND s.slot <= CASE s.device_type WHEN 'web' THEN $2::int ELSE $3::int END
+  AND shinkai_account_status(a.status, a.status_until) = 'active';
 ```
 
-Expiry and account status are part of the search, so an expired session or a disabled account simply finds nothing.
+## Refresh
 
-## Errors
+> Outline. Built right after the login.
 
-| Status | Code | When |
-|---|---|---|
-| 401 | `SESSION-INVALID` | no token, or unknown, expired or signed out. The answer doesn't say which |
-| 500 | `SESSION-FAILED` | the database failed |
+`POST /v1/session/refresh` gives a new access and refresh token.
 
-A database failure is never treated as "signed in".
+- It needs the refresh token **and** a signature of the device over `refresh_nonce` from the last answer. The nonce is calculated from the refresh token. A web page needs it, because scripts can't read the cookie.
+- New end: now + 1 hour, but never later than 7 days after the login.
+- The previous refresh token works 60 seconds longer, for a lost answer.
+- **A real refresh token with a wrong signature is treated as theft:** the session ends and is reported to `OnEvent`.
 
-## Cleaning up
+## Devices
 
-`sk.Session.Purge(ctx)` deletes expired sessions and forgotten failed logins, and returns the number of deleted rows.
-
-- Run it every hour. The standalone service does this by itself. **As a package, you must call it.**
-- Expired sessions never work, even if nobody cleans up. This only keeps the tables small.
-- Several servers may run it at the same time.
-- If it returns `SESSION-FAILED`, run it again.
-
-**1. Expired sessions**, 1000 at a time
-
-```sql
-DELETE FROM shinkai_sessions
-WHERE id IN (SELECT id FROM shinkai_sessions WHERE expires_at <= now() ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED);
-```
-
-**2. Failed logins without a new try for 30 days**, never permanent bans
-
-```sql
-DELETE FROM shinkai_attempts
-WHERE (kind, lookup_hash) IN (
-    SELECT kind, lookup_hash FROM shinkai_attempts
-    WHERE updated_at < now() - interval '30 days' AND banned_until IS DISTINCT FROM 'infinity'
-    LIMIT $1 FOR UPDATE SKIP LOCKED);
-```
-
-## Security
-
-- The database holds only the hash of a token. A database administrator can't use it to sign in.
-- Shinkai creates every token itself. A token chosen by a client never becomes a session.
-- The answer never says why a token is refused: unknown, expired and signed out look the same.
+- `max_devices` counts per type, by default 1 `web` and 1 `mobile`. One login too many replaces the device of that type that was refreshed longest ago. Refusing instead would keep someone who lost their phone out for up to 7 days.
+- The same device logging in again takes its own place.
+- The type is what the app says, not proof. A lie never gives more than both limits together.
+- A lower limit works at once, at the next check.
 
 ## Acceptance tests
 
 | # | Test |
 |---|---|
-| 1 | A made-up, shortened or altered token gives `SESSION-INVALID` |
-| 2 | Unknown, expired and signed-out tokens give the same answer |
-| 3 | A session stops working at `expires_at`, also when it is still cached |
-| 4 | With `Cookie`, a token in the `Authorization` header is ignored, and the other way round |
-| 5 | After a logout on one server, another server refuses the session within the cache time, and at once with `WithFresh()` |
-| 6 | A database error gives `SESSION-FAILED`, is not cached and never lets anyone in |
-| 7 | `Purge` deletes exactly the expired sessions and old counts, and keeps permanent bans |
-| 8 | A login with `WithTTL` above 30 days is refused |
+| 1 | Unknown, expired, replaced and signed-out tokens give the same answer |
+| 2 | No session survives a new password or status, also when a login runs at the same moment |
+| 3 | Parallel logins never use more places than allowed |
+| 4 | A database error never lets anyone in |
+| 5 | `WithAAL(2)` refuses AAL1, and AAL2 older than `aal2_max_age` |
+| 6 | Refresh: works once, and a stolen token without the device key ends the session |

@@ -1,204 +1,154 @@
 # Security
 
-This page holds the protection rules that all modules share.
+The protection rules that all modules share. Attacks, remaining risks and tests are in the [security review](../review.md).
 
+- [Algorithms](#algorithms)
+- [Keys](#keys)
 - [How data is stored](#how-data-is-stored)
-- [The secret key](#the-secret-key)
 - [Passwords](#passwords)
-- [Requests from other sites](#requests-from-other-sites)
-- [Client IP](#client-ip)
-- [Request limit](#request-limit)
+- [Identifiers](#identifiers)
+- [Limits](#limits)
 - [What is hidden](#what-is-hidden)
-- [Logs and events](#logs-and-events)
+- [Safety rules for the code](#safety-rules-for-the-code)
 - [Security testing](#security-testing)
 
-## What we protect against
+## Algorithms
 
-| Attack | Main defence |
+| For | Method |
 |---|---|
-| Someone steals the database or a backup | Emails, IPs and password hashes are encrypted with a key that is not in the database |
-| Guessing one person's password | [Bans per email](../modules/login/README.md#failed-logins-and-bans), counted over all IPs and servers |
-| Trying many accounts from one place | [Request limit](#request-limit) per IP |
-| Finding out who has an account | Same answer, same bans and same work for unknown emails. [One indirect sign remains](#what-is-hidden) |
-| Overloading the server with expensive logins | A maximum number of passwords hashed at once, and a maximum share per IP |
-| Another website acting for a signed-in user | Login and logout refuse requests from other sites, plus `SameSite=Lax` on the cookie. `RequireSession` relies on `SameSite` only, [see below](#requests-from-other-sites) |
-| SQL injection | Fixed SQL texts with parameters only |
-| Secrets in logs | Types that print as `[redacted]`, and driver errors that are hidden by default |
+| New passwords and PINs | PBKDF2-SHA256, 600,000 rounds, 16 random bytes salt, then encrypted. By config also PBKDF2-SHA384 or scrypt |
+| Imported passwords | Argon2id and bcrypt can be read. After a correct password they are stored again in the current form, only if the stored hash is still the one that was checked |
+| Encryption | AES-256-GCM. Bound to table, field and account, so a value can't be moved to another row |
+| Finding an email or phone | HMAC-SHA256 with the lookup key |
+| Tickets, tokens | 32 random bytes; only the SHA-256 is stored |
+| Codes by message | 6 digits, calculated with HMAC-SHA256 from a server key, a salt of 32 random bytes and the time. Neither the code nor a hash of it is stored ([Messages](../modules/messages/README.md)) |
+| Authenticator app | RFC 6238, 30 seconds. The current code and the one before; each works once |
+| Recovery codes | 128 random bits each; only the HMAC is stored |
+| Device signature | ECDSA P-256 with SHA-256, 64 bytes |
+| Device lock | P-256 **and** ML-DSA-65 over the same text; both must be correct |
+| Passkey | WebAuthn with user verification |
+| OIDC | code flow with PKCE S256, `state`, `nonce` |
+| Comparing secrets | always in constant time |
 
-**Outside its reach:** a stolen device, a password the user gives away, or an attacker who controls the running server.
+We don't write our own encryption, OIDC checks or passkey checks.
+
+## Keys
+
+| Key | Where | Can it be replaced? |
+|---|---|---|
+| master key, 32 random bytes | your secret manager or environment, **never in the database** | yes: set the new one, and the old one as `PreviousMasterKey` |
+| `encrypt` | `shinkai_keys`, encrypted with the master key | yes, with `Account.Rekey`. Nobody needs a new password |
+| `otp`, for codes by message | the same | yes, at any time |
+| `lookup`, for finding addresses | the same | **no.** Some hashes can't be calculated again from what is stored |
+
+- Each encrypted row names its key, so keys can be changed while running. PostgreSQL refuses to delete a key in use.
+- Every HMAC starts with its own purpose name, so a hash for one use never fits another.
+- Store the master key away from the database and its backups. Stored together, it protects nothing.
+- **If every copy of the master key is lost, all logins are lost.**
+- A wrong master key stops the start.
 
 ## How data is stored
 
-| Value | Before storing | Stored as |
-|---|---|---|
-| Email, to find it | trim, lowercase | HMAC-SHA256 of the kind, a zero byte and the value |
-| Email, to read it | trim, lowercase | AES-256-GCM, bound to `identifier:<account id>:email` |
-| Password | NFC normalisation, then PBKDF2 or scrypt | the hash, encrypted with AES-256-GCM, bound to `password:<account id>` |
-| Session token | 32 random bytes; the client gets 43 characters | SHA-256 |
-| IP and browser name | none | AES-256-GCM, bound to `session:<session id>` |
+| Value | Stored as |
+|---|---|
+| email, phone and all other values of a person | AES-256-GCM, bound to table, field and account |
+| email or phone, to find it | HMAC-SHA256 with the lookup key |
+| password, PIN | hash, then encrypted |
+| tickets, access and refresh tokens | SHA-256 |
+| **code by message** | **not stored.** Only its salt and time, see [Messages](../modules/messages/README.md) |
+| recovery code, user id at a provider | HMAC-SHA256 |
+| authenticator secret, label, address in a queue | encrypted |
+| device key, passkey | public key |
 
-- "Bound to" means that an encrypted value copied into another row can't be opened there.
-- All ciphers and hash functions come from mainecoon and Go's standard library. Shinkai's own code writes, reads and compares the stored password text, so that part is fuzz-tested.
-- **IP and browser name are stored but can't be read back in v1.** They are meant for a later "your devices" list.
-- Because emails are hashed for searching, only the **full** address can be searched. "Everyone at example.com" is not possible.
-
-## The secret key
-
-- 32 random bytes with a version number: `Keys.Set[1]`.
-- Two separate keys are derived from it with HKDF-SHA256: `shinkai/v1/encrypt` and `shinkai/v1/lookup`. So the key for searching can't decrypt anything.
-- `Key`, `LoginInput`, `LoginResult` and `AccountInput` print as `[redacted]`.
-
-**Keep it safe**
-- Store it away from the database and its backups, for example in a secret manager. Stored together, it protects nothing.
-- Back it up. **If every copy is lost, nobody can log in and the emails can't be read.**
-- Keep an old key for as long as you keep database backups made with it.
-- To change it, follow the procedure in [Rekey](../modules/account/README.md#rekey).
+"Bound to" means: a value copied into another row can't be opened there. Because addresses are hashed for searching, only the full address can be searched.
 
 ## Passwords
 
-### Rules for a new password
+- **New password:** 15 characters or more, at most 256 bytes, no rules about symbols. Unicode is normalised (NFC) first, and characters are counted, not bytes. Refused: common passwords from a built-in list, your `blocklist`, the `service_name`, the person's own values. These rules count for new passwords only, so imported ones still work at login.
+- These rules follow NIST SP 800-63B-4: no forced change, no "one symbol, one number".
 
-They follow NIST SP 800-63B-4, section 3.1.1.2, and apply when an account is created or a password is changed. **Login does not check them**, so a longer `MinLen` or a new `Blocklist` never locks out existing users. Lowering `MaxLen` does: login refuses anything longer.
-
-| NIST says | Shinkai |
+| Algorithm | For new passwords |
 |---|---|
-| at least 15 characters without a second factor | `MinLen` 15 |
-| count each Unicode code point as one character | yes |
-| allow at least 64 characters | up to 256 bytes, enough for any 64 characters |
-| no rules like "one symbol, one number" | none, and no option for it |
-| no regular forced change | none |
-| refuse common passwords | built-in list, your `Blocklist`, the email, the part before `@`, and `ServiceName`; letter case ignored |
-| say why it was refused | `meta.reason`: `too_short`, `too_long`, `blocked` or `invalid_text` |
-| normalise text with NFC | when setting and when checking |
+| PBKDF2-SHA256, 600,000 rounds | **default** |
+| PBKDF2-SHA384, scrypt | by config |
+| Argon2id, bcrypt | no; only read, for imported users |
 
-`MinLen` can go down to 8, but below 15 it no longer follows NIST. `New` then logs a warning.
+- After a correct password, an older form is stored again in the current one. Nobody is signed out.
+- bcrypt reads only 72 bytes. A longer password is accepted but not stored again, because the ignored part may contain a typo.
+- The number of passwords hashed at once is limited. Who waits longer than 2 seconds gets `LOGIN-BUSY`.
 
-### How a password is stored
+## Identifiers
 
-```mermaid
-flowchart LR
-    A[password] --> B["normalise<br/>NFC"] --> C["hash with random salt<br/>PBKDF2 or scrypt"] --> D["encrypt with your key<br/>AES-256-GCM"] --> E[(database)]
-```
+- **Email:** trimmed, lowercase, ASCII, at most 254 characters. **Phone:** `0812-3456-7890` becomes `+6281234567890`. **Username:** lowercase.
+- An identifier is matched against `identity.identifiers` in order. The first match decides its field.
+- **Email and phone work for login only after they are verified.** `Account.Create` counts them as **not** verified, unless your app says `WithVerified("email")`. Later it calls `Account.Verify`. Otherwise someone could register your email first and wait for you to join their account.
+- Unverified values reserve nothing. The first account to verify gets the value.
 
-1. The password becomes a text such as `$pbkdf2-sha256$i=600000$salt$hash`, with 16 random bytes of salt.
-2. That text is **encrypted with your secret key**, bound to the account. This is always on and can't be switched off. NIST recommends an extra step with a secret key.
-3. So a stolen database alone gives an attacker nothing to test guesses against.
+## Limits
 
-### Hashing options
+**Wrong tries, stored in PostgreSQL.** Every method has its own count, so a blocked password doesn't block the code by email.
 
-| `Password.Hash` | Default cost | Allowed | Time* | Memory | NIST-approved |
-|---|---|---|---|---|---|
-| **`PBKDF2SHA256`** (default) | 600,000 iterations | 600,000 to 5,000,000 | 63 ms | almost none | yes |
-| `PBKDF2SHA384` | 220,000 iterations | 220,000 to 5,000,000 | about 59 ms | almost none | yes |
-| `Scrypt` | N 131,072 and P 1 | N 32,768 to 262,144 (power of 2), P 1 to 8, N x P at least 98,304 | 166 ms | 128 MiB | no |
-
-*One login on one core of a Ryzen 9 9950X3D; the SHA384 time is scaled from a run with 210,000 iterations. Small servers are slower. Minimums follow the OWASP Password Storage Cheat Sheet, read on 24 December 2026. It has no value for SHA-384, so the one for SHA-512 is used.
-
-```go
-import shinkai "github.com/moeghifar/shinkai/pkg"
-
-// How passwords are stored. Pick one for Config.Password.Hash; leaving it empty gives the first.
-// Changing it later is safe: old passwords keep working and are upgraded at the next login.
-var (
-	nistDefault = shinkai.Hash{Algorithm: shinkai.PBKDF2SHA256, Iterations: 600_000}
-	nistSHA384  = shinkai.Hash{Algorithm: shinkai.PBKDF2SHA384, Iterations: 220_000}
-	memoryHard  = shinkai.Hash{Algorithm: shinkai.Scrypt, N: 1 << 17, P: 1} // 128 MiB per login, not NIST-approved
-)
-
-func WithHash(cfg shinkai.Config) (*shinkai.Shinkai, error) {
-	cfg.Password.Hash = nistSHA384
-	return shinkai.New(cfg)
-}
-```
-
-- **Changing the option is safe.** Old passwords keep working and are stored again after the next successful login. Nobody is signed out.
-- During such a change, accounts that are not yet upgraded answer at a different speed than unknown emails. This can reveal that they exist.
-- Stored values outside the allowed range are refused before any work, so a manipulated database can't make a login endlessly slow.
-- Argon2id is deliberately not offered. mainecoon's password package still contains its code, but Shinkai never calls it.
-- bcrypt is not offered, because it reads only 72 bytes.
-- "NIST-approved" is about the algorithm. It is not a FIPS 140 certificate for Shinkai.
-
-### Protecting the server from too much hashing
-
-Hashing is slow on purpose, so many logins at once could block the whole server.
-
-- At most `MaxParallel` passwords are hashed at once.
-- A login waits up to `MaxWait` for a free place and then gets `LOGIN-BUSY`.
-- One IP may use a quarter of the places.
-- With scrypt, the number is also lowered to fit `GOMEMLIMIT`.
-
-## Requests from other sites
-
-With cookies, a browser sends the session along by itself, so another website could try to act for the user.
-
-- Login and logout compare the `Origin` header with the request's own host and refuse a difference.
-- `RequireSession` does **not** compare it. `SameSite=Lax` stops other sites, but not other subdomains of your own domain. If you don't trust every subdomain, check the origin in your own handlers for now. The [design review](../review.md#proposed-changes) proposes building this in.
-- If a proxy rewrites the `Host` header, or your page and API use different hosts, login is refused with `LOGIN-FORBIDDEN`.
-
-## Client IP
-
-- Without `TrustedProxies`, the address of the connection is used. Headers are ignored, so nobody can fake an IP.
-- With `TrustedProxies`, `X-Forwarded-For` is read from the right, skipping trusted proxies.
-
-> **Behind a proxy you must set `TrustedProxies`.** Otherwise all users share one IP and its limit.
-
-## Request limit
-
-- Default: 1000 login requests per minute per IP. Every well-formed login request counts, successful or not.
-- IPv6 addresses count per /64 network, because one customer usually controls a whole /64.
-- Each rule has its own counter.
-- Counters are in memory, so three servers allow three times as many. For a shared count, provide your own `RateLimit.Limiter`.
-
-It works next to the bans, and both have a different job:
-
-| | Request limit | [Bans](../modules/login/README.md#failed-logins-and-bans) |
+| Method | Counted per | Block |
 |---|---|---|
-| Counts | all login requests | failed logins in a row |
-| Per | IP | email |
-| Stored | in memory, per server | in PostgreSQL, over all servers |
-| Protects | the server | one person's account |
+| `identifier_password`, `email_otp`, `phone_otp` | identifier | after 10 wrong: 10 minutes, see the config; later 24 hours |
+| `mfa_authenticator`, `recovery_code` | account, each its own | after 5 wrong: 10 minutes, then 1 hour, then 24 hours |
+| `pin` | account | see [PIN](../modules/login/pin-and-mfa.md#pin) |
+| passkey, device lock, OIDC | only the IP | nothing to guess |
+
+`throttle` means: after `tries_per_delay` wrong tries comes the next time in `delays`. When the list is used up, `final` applies again and again. `lock` instead of `wait` lasts until your app calls `Unlock`; the answer is the same 429, but without `retry_after`. **What clears a count:** a complete login clears only the counts of the methods it **used**, and only on its side: known device or unknown devices. A correct step in a login that is never finished takes back just that one try, and only if the account may log in: for a suspended account the try stays counted, so a correct password looks like a wrong one. The count also starts at zero after `reset_after` without a try.
+
+- **Every try is counted before it is checked.** During a block, even the correct answer is refused (one exception: the first try of a code by message, [Messages](../modules/messages/README.md)), and tries don't make it longer.
+- **A known device has its own count for every method**, in the same steps. So a stranger, or someone with your password, can't block your own phone. Known means: in `shinkai_devices`, used in the last 90 days. Each known device counts alone. The list is emptied by a new password, a suspension, and a reset of PIN or MFA. Signing a device out remotely removes that device.
+- **A new password also ends the password block.** PIN and MFA blocks end only if the change was confirmed by more than the old password. So a person who reacts to an attack isn't locked out by it.
+- **State `locked`:** while a block for unknown devices runs, the account shows `locked` with the method as reason, and `OnEvent` reports it. It blocks only that method, and only unknown devices. **Known devices and existing sessions never look at it.** They look at the status set by people and at `session_version`.
+
+**Requests, in memory per server**
+
+| Counted per | Limit |
+|---|---|
+| IP | 100 login requests a minute, 10 of them asking for a code |
+| IP, only wrong ones | 50 in 10 minutes; doesn't stop known devices |
+| IP and identifier | 3 a minute; doesn't stop known devices |
+| server | passwords hashed at once; who waits longer than 2 seconds gets `LOGIN-BUSY`. One IP can use at most a quarter of the places |
+
+A quarter of the hashing places and of the messages per minute is kept for known devices. IPv6 counts per /64, and also per /48 with 10 times the limit. The limit for wrong ones doesn't stop known devices, so others in the same network can't block your phone that way. The 100 requests a minute count for everybody. At most 100,000 counters; the oldest go first. Behind a proxy, `trusted_proxies` must be set: `X-Forwarded-For` is read from the right, and only trusted proxies are skipped.
 
 ## What is hidden
 
-Two separate switches, both **off by default**:
+- Unknown address, wrong password and an account that may not log in give the same answer, after the same work, never before `min_answer_time`.
+- Codes: the answer, the waits and the row are the same for unknown addresses. Nothing is sent.
+- Until the first step is correct, no answer depends on the account.
+- `show.response` and `show.log` reveal the reason. Both are off by default. **`show.response` tells anyone which addresses have an account**, so use it only for internal tools.
+- `OnEvent` always gets the exact result, for your audit log. Events and logs never contain a password, PIN, code, token or address.
+- **One sign can't be avoided:** after a correct password, asking for the next step shows that the password was right.
 
-- `Show.Response`: may the client see the exact reason?
-- `Show.Log`: may the log contain it?
+## Safety rules for the code
 
-| What really happened | Client sees, off | Client sees, on |
-|---|---|---|
-| Email not found | 401 `LOGIN-INVALID` | 404 `LOGIN-NOT-FOUND` |
-| Wrong password | 401 `LOGIN-INVALID` | the same |
-| Account disabled | 401 `LOGIN-INVALID` | the same |
-| Database failed | 500 `LOGIN-FAILED` | 503 `LOGIN-INFRA` |
-| Unexpected error | 500 `LOGIN-FAILED` | 500 `LOGIN-UNEXPECTED` |
-
-- The Go error you get back never contains the hidden cause, so passing it on by accident leaks nothing.
-- An unknown email also costs the same work: a real hash is calculated against a dummy password. The switches don't change that.
-- **One indirect sign remains.** A successful login clears the failed-login count. Someone who keeps making wrong tries can notice that a ban comes later than expected, and conclude that a real person signed in.
-- **`Show.Response` tells anyone which emails are registered.** Use it only for internal tools.
-- A common choice for production is `Show{Response: false, Log: true}`.
-
-## Logs and events
-
-| | `Show.Log` off (default) | `Show.Log` on |
-|---|---|---|
-| Failed login in the log | hidden reason and a general category, such as `database` | exact reason, account id and cause |
-
-- Passwords, tokens, keys and emails are never logged, whatever the switches say.
-- Mistakes in your own code, such as a missing IP, are always named in the log.
-- `OnEvent` always receives the exact result, for your audit log: `Action`, `Reason` (empty = success), `AccountID`, `IP` and `Err`. A crash inside your function can't break a login.
+| Area | Rule |
+|---|---|
+| Requests | exactly `application/json`; at most 8 KiB, 16 KiB when a method is added; unknown, repeated or differently written fields (`Password`) are refused |
+| Answers | always `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. HSTS is the job of your proxy |
+| Crashes | caught in handlers, direct calls, the worker and `OnEvent`; answer `LOGIN-FAILED` |
+| Direct Go calls | a missing IP is refused; the returned error hides the same reasons as HTTP |
+| Database | the standalone service refuses a remote database without `sslmode=verify-full`; the running service has a user without rights to change tables |
+| Keys | empty, all-zero, repeated or wrong master key: no start. A new data key at the latest after 2^31 encryptions |
+| Imported hashes | cost limits before any work: PBKDF2 5,000,000 rounds, scrypt `ln` 18, Argon2id 256 MiB, bcrypt 14. Places for hashing also depend on the memory limit |
+| Numbers in the config | each has a smallest and largest value |
+| Logs and events | one event per result, with the exact reason; no line breaks from outside; secrets print `[redacted]` |
+| Outside servers | time and size limit, no open transaction while waiting |
+| OpenAPI page, metrics, profiling | off by default |
+| Backups | keep the master key elsewhere; after a restore, delete all sessions, known devices, running logins and codes, and make new recovery codes. Passwords and suspensions are old again too: repeat the changes since the backup, from your event log |
 
 ## Security testing
 
-Every feature is tested against a fixed set of security rules, currently 128, so the same test can be repeated after each change.
+| Level | What runs |
+|---|---|
+| every change | tests of the touched rules, login rules with random input, code scan |
+| weekly | fuzzing, race detector, known holes in libraries, secret scan |
+| before a release | all rules, tests from `openapi.yaml`, browsers with a virtual passkey, a fake OIDC provider, a red team session, and a tester from outside |
 
-| Run | When | Time limit |
-|---|---|---|
-| quick | every new feature | 10 minutes |
-| weekly | every week | 60 minutes |
-| deep | every two weeks | 1 day |
-
-- Tests run only against local or own test systems, with made-up data.
-- The most important rules appear as **acceptance tests** in each module.
-- No schedule is active yet, because there is no code to test.
+- The rules follow OWASP ASVS 5.0, NIST SP 800-63B-4, RFC 9700 and WebAuthn Level 3.
+- Tests run only against own test systems with made-up data.
+- A finding counts only if it can be repeated, a harmless control case behaves differently, and the proof is in the database. "200 OK" is not proof.
+- No release with an open critical or high finding.
+- Nothing runs yet, because there is no code.

@@ -1,479 +1,335 @@
 # Module: login
 
-- [Objective](#objective)
-- [API](#api)
+- [The idea](#the-idea)
+- [Login options](#login-options)
+- [First step](#first-step)
+- [Answers and next steps](#answers-and-next-steps)
+- [Creating the session](#creating-the-session)
 - [Go usage](#go-usage)
-- [Settings](#settings)
-- [Logic](#logic)
-- [Failed logins and bans](#failed-logins-and-bans)
 - [Queries](#queries)
-- [Errors](#errors)
-- [Security](#security)
 - [Acceptance tests](#acceptance-tests)
 
-## Objective
+More: [PIN and MFA](pin-and-mfa.md), [OIDC](oidc.md), [codes and notices](../messages/README.md), [error codes](../../architecture/http.md#errors), [settings](../../architecture/configuration.md).
 
-Check an email and a password, and start a session. While doing so:
+## The idea
 
-- give unknown emails the same answers as known ones
-- stop password guessing, also when it comes from many IPs or hits many servers
-- keep the server usable when many logins arrive at once
+Every way to log in uses the same calls:
 
-## API
-
-### Request
-
-`POST /v1/login`
-
-| Field | Type | Rule |
-|---|---|---|
-| `email` | string | required; ASCII, at most 254 characters; spaces around it and letter case don't matter |
-| `password` | string | required; at most 256 bytes, or your `Password.MaxLen` |
-
-```http
-POST /v1/login
-Content-Type: application/json
-
-{"email":"budi@example.com","password":"kopi hitam tanpa gula"}
+```mermaid
+flowchart LR
+    A["POST /v1/login<br/>first step"] --> N{"answer"}
+    N -- "200" --> S[signed in]
+    N -- "202 verify" --> V["POST /v1/login/step"]
+    N -- "202 setup" --> U["POST /v1/login/setup"]
+    U --> V
+    V --> N
+    A -.-> C["POST /v1/login/challenge<br/>send code, or text to sign"] -.-> V
 ```
 
-### Response: 200
+| Method and path | Does |
+|---|---|
+| `GET /v1/login/options` | what the login page can show |
+| `POST /v1/login` | first step |
+| `POST /v1/login/challenge` | sends a code, or gives the text to sign |
+| `POST /v1/login/step` | one more step |
+| `POST /v1/login/setup` | starts adding a PIN or MFA method that is required but missing |
 
-| Field | Type | Meaning |
-|---|---|---|
-| `account_id` | UUID | who signed in |
-| `expires_at` | time | end of the session |
-| `token` | string, 43 characters | only with `Bearer` |
+- **Only 200 means signed in.** Until then there is a `ticket`, and it gives access to nothing but the next step.
+- **The server decides what comes next**, never the app. After each step it looks again at what the account needs now.
+- The client only needs to follow `next`.
 
-```http
-HTTP/1.1 200 OK
-Cache-Control: no-store
-Set-Cookie: __Host-shinkai=<43 characters>; expires=...; path=/; HttpOnly; secure; SameSite=Lax
+## Login options
 
-{"account_id":"01a2a86e-35a5-75fe-beb0-f4fdb681247b","expires_at":"2026-12-31T14:22:04.913516Z"}
+```json
+{ "steps": ["identifier_password", "pin"], "mfa": "required" }
+```
+| Field | Meaning |
+|---|---|
+| `steps` | all are needed, in this order |
+| `mfa` | `optional` (default from `mfa.mode`): asked if the person has a method. `required`: everybody must have one |
+| `without_email` | only with `email_otp` or `phone_otp` as a later step: what if the person has no verified address? `refuse` (default) or `skip` |
+
+| You want | `steps` |
+|---|---|
+| email + password | `["identifier_password"]` |
+| email + code | `["email_otp"]` |
+| email + password + code | `["identifier_password", "email_otp"]` |
+| email + code + PIN | `["email_otp", "pin"]` |
+| email + password + PIN | `["identifier_password", "pin"]` |
+| OIDC, also with PIN | `["oidc:google"]`, `["oidc:google", "pin"]` |
+| passkey, or finger and face | `["mfa_passkey"]`, `["mfa_device_lock"]` |
+
+Then MFA comes on top: one of `mfa.methods`, or a recovery code. A passkey or device lock as first step already counts as MFA.
+
+**Rules checked at start**
+- Two options can't have the same first step. With both `password` and `password + pin`, everybody would simply use the weaker one.
+- If a PIN or MFA may have to be added and `confirm` is `auto`, `email_otp` or `phone_otp` must be set up. The same for `same_email: "join"` or `new_person: "create"` and `email_otp`.
+- Two providers can't share a `redirect_url`.
+- `pin` can't be first. `identifier_password` and OIDC can only be first.
+- Every method needs its settings. `required` needs at least one method.
+- **Warning** if one option has `mfa: "required"` and another way in has neither that nor a passkey or device lock: people could stay without MFA by using the other one.
+- **MFA can be switched off only for everything (`mfa.mode: "off"`), not for one option.** Whoever has MFA is asked on every way in. Otherwise the one option without MFA would be the way around it.
+
+**What the login page can show:** `GET /v1/login/options`, the same for everybody, in the order of the config.
+```json
+{ "first_steps": ["identifier_password", "email_otp", "oidc:google", "mfa_passkey"], "identifiers": ["email", "phone"], "phone_channels": ["whatsapp", "sms"] }
 ```
 
-With `Bearer` there is no cookie, and `token` is in the JSON body.
+## First step
 
-### Response: wrong login
+Every first step sends the device:
 
-A wrong password, an unknown email and a disabled account give exactly the same answer by default:
+| Field in `device` | Meaning |
+|---|---|
+| `type` | `web` or `mobile` |
+| `key` | public key, 87 characters. The private key stays in WebCrypto, Secure Enclave or Android Keystore |
+| `signed_at` | time on the device; at most `device_clock_skew` away from the server |
+| `signature` | over the 5 lines `shinkai/v1/login`, `method`, `identifier` (empty if none), `type`, `signed_at` |
 
-```http
-HTTP/1.1 401 Unauthorized
-Content-Type: application/vnd.api+json
-Cache-Control: no-store
-
-{"errors":[{"status":"401","code":"LOGIN-INVALID","title":"Email or password is incorrect"}]}
-```
-
-### Response: too many attempts
-
-```http
-HTTP/1.1 429 Too Many Requests
-Content-Type: application/vnd.api+json
-Cache-Control: no-store
-Retry-After: 600
-
-{"errors":[{"status":"429","code":"LOGIN-RATE-LIMITED","title":"Too many attempts","meta":{"retry_after":600}}]}
-```
-
-### From a browser
-
-```js
-// The login page: send JSON, let the browser keep the cookie.
-async function login(email, password) {
-  const res = await fetch("/v1/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
-  });
-  if (res.ok) return { ok: true, ...(await res.json()) };
-
-  const { errors: [error] } = await res.json();
-  return {
-    ok: false,
-    code: error.code, // stable: decide with this
-    message: error.title, // text: show this
-    field: error.source?.pointer?.slice(1), // "email" or "password"
-    retryAfter: error.meta?.retry_after, // seconds
-  };
+**Password**
+```json
+{
+  "method": "identifier_password",
+  "identifier": "budi@example.com",
+  "password": "kopi hitam tanpa gula",
+  "device": { "type": "web", "key": "<87 characters>", "signed_at": "2026-12-29T03:00:00Z", "signature": "<86 characters>" }
 }
 ```
+**The others** send the same `device`, and:
+
+| `method` | Also sends | Answer |
+|---|---|---|
+| `email_otp` | `identifier`, `locale` (optional) | 202, a code is on its way |
+| `phone_otp` | the same and `channel`: `sms` or `whatsapp` | 202, a code is on its way |
+| `oidc:google` | nothing | 202 with `redirect_url` |
+| `mfa_passkey` | nothing | 202 with `public_key` for the browser |
+| `mfa_device_lock` | nothing | 202 with `challenge` to sign |
+
+**What the server does for a password**
+
+| # | Step | If not |
+|---|---|---|
+| 1 | request from an allowed website. `web` must send `Origin`. `mobile` with an `Origin` or `Sec-Fetch-Site` is refused, so a script in a web page can't get the tokens in the body | 403 `ORIGIN-FORBIDDEN` |
+| 2 | JSON, only known fields, each once, at most 8 KiB | 400 `LOGIN-VALIDATION` |
+| 3 | the method is the first step of an option | 403 `LOGIN-METHOD-OFF` |
+| 4 | device signature and time | 400 `LOGIN-VALIDATION` |
+| 5 | request limits per IP | 429 `LOGIN-RATE-LIMITED` |
+| 6 | find the account, its `login_version`, and whether the device is known; one query, the same for unknown addresses | go on with a dummy password |
+| 7 | limits of wrong tries per IP, and per IP and identifier, not for known devices; then count this try | 429 `LOGIN-RATE-LIMITED` |
+| 8 | check the password, always the same work | 401 `LOGIN-INVALID` |
+| 9 | `shinkai_account_status` is `active` | 401 `LOGIN-INVALID` |
+| 10 | what is still missing? | 202, or continue |
+| 11 | create the session ([Creating the session](#creating-the-session)) | 401 `LOGIN-INVALID` |
+
+**Same time for everybody:** no answer of `/login`, `/challenge` and `/step` comes before `min_answer_time` (500 ms), and waiting doesn't use a hashing place. Set it above your slowest password form, for example while imported bcrypt hashes exist. Shinkai measures this at start and warns.
+
+**An account that may not log in** looks the same with every method: a correct first step answers like a wrong one and stays counted, and no code is sent. For a code that is `LOGIN-CODE-INVALID`, otherwise `LOGIN-INVALID`. In later steps, step 7 below ends the login with `LOGIN-EXPIRED`.
+
+A code by message does steps 1 to 5, then always answers 202. The login row keeps the hash of the address, so "send again" and the count work the same without an account. For an unknown address nothing is sent, but the answer, the waiting times and the row are the same. **Until the first step is correct, no answer depends on the account**, also not in `/challenge` and `/step`. An identifier of the wrong kind, such as a phone for `email_otp`, is 400 for everybody.
+
+## Answers and next steps
+
+**Signed in**
+```http
+HTTP/1.1 200 OK
+Set-Cookie: __Host-shinkai=<token>; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax
+Set-Cookie: __Host-shinkai-refresh=<token>; Max-Age=604800; Path=/; HttpOnly; Secure; SameSite=Strict
+
+{
+  "session_id": "01a2bd04-0d9a-7e51-9bf4-1aa32cf62ba7",
+  "account_id": "01a2bd04-0d1c-7818-a1ac-6e7b4b920fbe",
+  "device_type": "web",
+  "methods": ["identifier_password", "pin", "mfa_authenticator"],
+  "aal": 2,
+  "expires_at": "2026-12-29T04:00:00Z",
+  "refresh_until": "2027-01-05T03:00:00Z",
+  "refresh_nonce": "<43 characters>"
+}
+```
+Mobile gets `access_token` and `refresh_token` in the body and no cookies.
+
+**Something is missing**
+```http
+HTTP/1.1 202 Accepted
+
+{ "ticket": "<43 characters>", "expires_in": 900, "next": { "action": "verify", "methods": ["mfa_authenticator", "recovery_code"] } }
+```
+`action` is `verify` (prove one of these) or `setup` (add one of these).
+
+**One more step**
+```json
+{ "ticket": "<43 characters>", "method": "pin", "pin": "493027" }
+```
+
+| `method` | Field | First call `/challenge`? |
+|---|---|---|
+| `pin` | `pin` | no |
+| `mfa_authenticator`, `recovery_code` | `code` | no |
+| `email_otp`, `phone_otp` | `code` | yes, sends it. As first step it is already sent; call it for "send again" |
+| `mfa_passkey` | `credential` | yes. As first step you have it already |
+| `mfa_device_lock` | `credential_id`, `signature` (P-256), `signature_pq` (ML-DSA-65) | yes. As first step you have it already |
+| `oidc:<name>` | `code`, `state`, `iss`, and `redirect_url`: where the answer arrived | no |
+
+**Every call with a ticket is signed** with the device key of the first step. The signature is in the header `Device-Signature` and covers 2 lines:
+1. the call: `shinkai/v1/login/step`, `shinkai/v1/login/challenge` or `shinkai/v1/login/setup`
+2. the SHA-256 of the body, exactly as sent, as base64url
+
+The body holds the ticket, the method and the code or PIN. So a recorded signature can't be used for another guess or another call.
+
+**Challenge**
+```json
+{ "ticket": "<43 characters>", "method": "email_otp" }
+```
+Answers 202 with one of: `resend_after`, `public_key`, `challenge`. A challenge to sign works for one try, right or wrong; then ask for a new one. A code by message has 5 tries. If the sending place is still closed, the answer is the same 202 with `"sent": false` and the seconds to wait in `resend_after`; the app calls again then.
+
+**What the server does at each step**
+
+| # | Step | If not |
+|---|---|---|
+| 1 | origin, JSON, limits per IP | as in [First step](#first-step) |
+| 2 | the ticket exists and is not expired | 401 `LOGIN-EXPIRED` |
+| 3 | signature of the same device | 401 `LOGIN-EXPIRED` |
+| 4 | the method is one of those needed **now** | 400 `LOGIN-VALIDATION` |
+| 5 | count the try | 429 |
+| 6 | check it. **A passkey, device lock or code must belong to the account of this ticket** and be active | 401, see the codes |
+| 7 | in one transaction: lock the login row, then the account, check status and `login_version`, **check again that this method is still needed**, note the step, make a new ticket. The old one is dead | 401 `LOGIN-EXPIRED` |
+| 8 | what is still missing? | 202, or create the session |
+
+- The ticket lasts 15 minutes from the last correct step, at most 1 hour in total.
+- **`login_version`** goes up with every new password, status, identifier, PIN, MFA method or OIDC link. Every other running login of the account then ends. If a login makes the change itself, it compares the old number, raises it and writes the new one into its own row, all in one transaction. A block or a rehash doesn't raise it. So a removed passkey or an old email can't finish a login.
+
+**Passkey and device lock as first step:** no account is known yet, so it comes from the credential. For passkeys, the `userHandle` must be the same account.
+
+- Passkeys are created with `residentKey: required` and user verification. The user handle is the account id. The backup flags are stored. A sign count that goes backwards is refused and reported.
+- A device lock signs the 3 lines `shinkai/v1/device-lock`, `challenge`, `credential_id`. The server chooses the `credential_id` during setup.
+
+## Creating the session
+
+In one transaction, with the login row locked first and then the account row:
+1. Check status and `login_version` again, and what is missing. If something is, answer 202 and create nothing.
+2. Delete the login row. If it is gone already, stop. A password-only login has no row; it uses the `login_version` it read together with the password.
+3. For a join: store the link and fill the empty fields.
+4. Find a place: the same device takes its own again, otherwise a free one, otherwise the one of this type that was refreshed longest ago.
+5. Store the hashes of the two new tokens, the `methods`, the `aal` and the time of MFA.
+6. Queue the notices: `oidc_linked` for a join, `new_device` if the device was not known and `first_login_at` is set. Set it if it is empty.
+7. Note the device as known. Clear the counts of the methods used, as in [Limits](../../architecture/security.md#limits).
+
+**AAL** is the strength of a login by NIST:
+
+| AAL | For |
+|---|---|
+| 2 | a passkey or device lock, or a password together with an authenticator or recovery code |
+| 1 | everything else, because NIST doesn't accept codes by email |
+
+- For a device lock, the server has to trust your app that finger, face or phone lock was asked.
+- Your app asks for AAL2 with `RequireSession(WithAAL(2))`. It counts for `aal2_max_age`, 24 hours. After that the person stays signed in, but such pages answer 403 `MFA-REQUIRED`. Until the calls for signed-in users exist, a new login is the way to prove MFA again.
 
 ## Go usage
 
-**xttp, a complete service**
-
-```go
-import (
-	"context"
-
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/moeghifar/libgo/pkg/xttp"
-
-	shinkai "github.com/moeghifar/shinkai/pkg"
-)
-
-func WithXttp(ctx context.Context, dsn string, key shinkai.Key) error {
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-	if err := shinkai.Migrate(ctx, pool); err != nil {
-		return err
-	}
-
-	sk, err := shinkai.New(shinkai.Config{
-		Store: shinkai.PGX(pool),
-		Keys:  shinkai.Keys{Active: 1, Set: map[uint32]shinkai.Key{1: key}},
-	})
-	if err != nil {
-		return err
-	}
-
-	api := xttp.New(xttp.Config{Info: xttp.Info{Title: "My service", Version: "1.0.0"}})
-	sk.Mount(api.Group("/v1")) // POST /v1/login, GET /v1/session, POST /v1/logout
-	return api.Run(ctx, ":8080")
-}
-```
-
-xttp has its own limiter of 100 requests per second per IP. It also stays active unless you turn it off for the whole API.
-
-**Fiber, with your own paths**
-
-```go
-import (
-	"github.com/gofiber/fiber/v3"
-
-	shinkai "github.com/moeghifar/shinkai/pkg"
-)
-
-func WithFiber(sk *shinkai.Shinkai) *fiber.App {
-	app := fiber.New()
-	app.Post("/masuk", sk.LoginHandler())
-	app.Get("/sesi", sk.SessionHandler())
-	app.Post("/keluar", sk.LogoutHandler())
-
-	// a page that needs a signed-in user
-	app.Get("/profil", sk.RequireSession(), func(c fiber.Ctx) error {
-		s, _ := shinkai.SessionFrom(c)
-		return c.JSON(fiber.Map{"account_id": s.AccountID})
-	})
-
-	// a sensitive action: skip the 1-second cache
-	app.Post("/transfer", sk.RequireSession(shinkai.WithFresh()), func(c fiber.Ctx) error {
-		return c.SendStatus(fiber.StatusAccepted)
-	})
-	return app
-}
-```
-
-**Direct call**
-
-```go
-import (
-	"context"
-	"fmt"
-
-	shinkai "github.com/moeghifar/shinkai/pkg"
-)
-
-func Direct(ctx context.Context, sk *shinkai.Shinkai, email, password, clientIP string) (token string, err error) {
-	res, err := sk.Login.Do(ctx, shinkai.LoginInput{
-		Email: email, Password: password,
-		IP: clientIP, // required while a per-IP rule is active
-	})
-	switch {
-	case err == nil:
-		return res.Token, nil // also res.AccountID and res.ExpiresAt
-	case shinkai.IsCode(err, shinkai.CodeRateLimited):
-		return "", fmt.Errorf("please wait: %w", err)
-	case shinkai.IsCode(err, shinkai.CodeInvalidCredentials):
-		return "", fmt.Errorf("wrong email or password: %w", err)
-	default:
-		return "", err
-	}
-}
-
-func CheckAndLogout(ctx context.Context, sk *shinkai.Shinkai, token string) error {
-	if _, err := sk.Session.Check(ctx, token); err != nil {
-		return err // SESSION-INVALID: not signed in
-	}
-	return sk.Session.Logout(ctx, token)
-}
-```
-
-With a direct call you must pass `IP` while a per-IP rule is active. Otherwise the call fails and the log says why. The alternative would be worse: the limit would silently stop working.
-
-## Settings
-
-| Setting | Project | Mount or handler | One call |
-|---|---|---|---|
-| `RateLimit.Rules` | yes | `WithRules` | `WithRules` |
-| `RateLimit.Attempts` | yes | `WithAttempts` | `WithAttempts` |
-| `Show` | yes | `WithShow` | `WithShow` |
-| `Session.TTL` | yes | `WithTTL` | `WithTTL` |
-| `Messages` | yes | `WithMessage` | `WithMessage` |
-| `Session.Transport`, `Password.*`, `TrustedProxies` | yes | no | no |
-
-Defaults and ranges are in [Configuration](../../architecture/configuration.md#optional).
-
-## Logic
-
-```mermaid
-flowchart TD
-    A[request] --> B{"JSON, email and<br/>password well formed?"}
-    B -- no --> B1[400 LOGIN-VALIDATION]
-    B -- yes --> C{"IP below its<br/>request limit?"}
-    C -- no --> C1[429 LOGIN-RATE-LIMITED]
-    C -- yes --> D["count this try<br/>for the email"]
-    D --> E{"email banned?"}
-    E -- yes --> E1["429 LOGIN-RATE-LIMITED<br/>or 403 LOGIN-BANNED"]
-    E -- no --> F[find the account]
-    F --> G["check the password,<br/>or a dummy one"]
-    G --> H{"correct, and<br/>account active?"}
-    H -- no --> H1[401 LOGIN-INVALID]
-    H -- yes --> I{"create session:<br/>account unchanged?"}
-    I -- no --> H1
-    I -- yes --> J["clear failed logins,<br/>200 with the session"]
-```
-
-| # | Step | If it fails |
-|---|---|---|
-| 1 | HTTP only: with cookies, refuse a request from another site | `LOGIN-FORBIDDEN` |
-| 2 | HTTP only: check the JSON body | `LOGIN-VALIDATION` |
-| 3 | Clean the email: trim, ASCII only, lowercase, valid format | `LOGIN-VALIDATION` |
-| 4 | Clean the password: NFC, not empty, not too long | `LOGIN-VALIDATION` |
-| 5 | Request limit: count this request for the IP | `LOGIN-RATE-LIMITED` |
-| 6 | Failed-login limit: count this try for the email, **before** checking the password | `LOGIN-RATE-LIMITED` or `LOGIN-BANNED` |
-| 7 | Find the account by the email's hash, through the cache | `LOGIN-INFRA` |
-| 8 | Wait for a free hashing place | `LOGIN-BUSY` |
-| 9 | Check the password. Without a usable account, check a dummy one, so it takes equally long | `LOGIN-NOT-FOUND`, `LOGIN-INVALID` |
-| 10 | If the hash settings changed, store the password in the new form | logged only |
-| 11 | Create the session, only if the account did not change since step 7 | `LOGIN-INVALID` |
-| 12 | Clear the failed-login count, report to `OnEvent`, reply | logged only |
-
-This table shows the exact reasons. With `Show.Response` off, some are [hidden from the client](../../architecture/security.md#what-is-hidden).
-
-**Why these steps are in this order**
-- **Step 6 before step 9.** If a try were counted only after the check, an attacker could send hundreds of guesses at the same moment and have all of them checked. In the test, 40 guesses at once led to exactly 10 checks.
-- **Step 9 always hashes.** Answering quickly for unknown emails would reveal which ones exist.
-- **Step 11 checks again.** The password could be changed, or the account disabled, while this login is being checked. The session is then refused.
-
-A crash in steps 3 to 11 becomes `LOGIN-UNEXPECTED` and does not stop your service.
-
-## Failed logins and bans
-
-On by default, per email, counted over all IPs and all servers.
-
-| Failed logins in a row | What happens |
+| Way | Code |
 |---|---|
-| 1 to 9 | "Email or password is incorrect" |
-| 10 | the same answer, and a **10-minute ban** starts |
-| 20, 30, 40, 50 | another 10-minute ban each time |
-| 60 | a **1-day ban** starts |
-| 70, 80, 90 and so on | another 1-day ban each time |
+| xttp | `sk.Mount(api.Group("/v1"))`: all calls |
+| Fiber | `app.Post("/masuk", sk.LoginHandler())`, and `OptionsHandler`, `ChallengeHandler`, `StepHandler`, `SetupHandler`: your own paths |
+| Direct | `sk.Login.Start(ctx, in)`, then `Challenge`, `Step`, `Setup` |
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> Open
-    Open --> ShortBan: 10 failures
-    ShortBan --> Open: after 10 minutes
-    Open --> LongBan: 10 failures, after 5 short bans
-    LongBan --> Open: after 1 day
-    Open --> [*]: successful login clears the count
-```
-
-### Setting it
-
-It can be set for the project, one mount, one handler or one call:
-
-```go
-import (
-	"context"
-	"time"
-
-	"github.com/gofiber/fiber/v3"
-	"github.com/google/uuid"
-	"github.com/moeghifar/libgo/pkg/xttp"
-
-	shinkai "github.com/moeghifar/shinkai/pkg"
-)
-
-// Failed logins per email. On by default: 10 tries, a 10-minute ban, 1 day after 5 of those.
-// The closest setting wins: call, then handler or Mount, then Config.
-var strict = shinkai.WithAttempts(shinkai.Attempts{Max: 5, Ban: 15 * time.Minute, MaxBans: 3})
-
-func AttemptsWithXttp(api *xttp.API, sk *shinkai.Shinkai) { sk.Mount(api.Group("/v1"), strict) }
-
-func AttemptsWithFiber(app *fiber.App, sk *shinkai.Shinkai) {
-	app.Post("/masuk", sk.LoginHandler(strict))
-}
-
-func AttemptsWithUsecase(ctx context.Context, sk *shinkai.Shinkai, in shinkai.LoginInput) (shinkai.LoginResult, error) {
-	return sk.Login.Do(ctx, in, strict)
-}
-
-// Permanent instead of 1 day. Only an admin can end it.
-var permanent = shinkai.WithAttempts(shinkai.Attempts{LongBan: shinkai.Permanent})
-
-// Only the 10-minute bans.
-var shortOnly = shinkai.WithAttempts(shinkai.Attempts{MaxBans: -1})
-
-// Off for one route. That route also ignores existing bans, so never use it on a public one.
-func AttemptsOff(app *fiber.App, sk *shinkai.Shinkai) {
-	app.Post("/internal/login", sk.LoginHandler(shinkai.WithAttempts(shinkai.Attempts{Off: true})))
-}
-
-// Let someone back in.
-func Unban(ctx context.Context, sk *shinkai.Shinkai, id uuid.UUID) error {
-	return sk.Account.Unban(ctx, id)
-}
-```
-
-| You want | Setting |
-|---|---|
-| The default | nothing, or `Attempts{Max: 10, Ban: 10 * time.Minute, MaxBans: 5, LongBan: 24 * time.Hour}` |
-| A permanent ban at the 60th failure | `Attempts{LongBan: shinkai.Permanent}` |
-| Only 10-minute bans | `Attempts{MaxBans: -1}` |
-| No limit; this route also ignores existing bans | `Attempts{Off: true}` |
-
-### Rules
-
-- **During a ban, the right password is refused too.** The answer is 429 with `Retry-After` in seconds. A permanent ban gives 403 `LOGIN-BANNED`.
-- **What ends it early:** a [new password](../account/README.md#setpassword), an [unban](../account/README.md#unban), or [creating an account](../account/README.md#create) for that email.
-- **What resets the count:** all of these, a successful login, or 30 days without a try. The 30 days need [Purge](../session/README.md#cleaning-up) to run. A permanent ban never ends by itself.
-- **Unknown emails** get the same answers and the same bans. [One indirect sign remains](../../architecture/security.md#what-is-hidden).
-- A ban stops new logins. Devices already signed in stay signed in.
-- A busy server or an unexpected error does not count as a failed login.
-- Routes with different settings share one count per email.
-- Tries are counted before the check. So 10 correct logins for one email at exactly the same moment can start a short ban too, until the first one finishes and clears it.
-- While several keys are configured, tries are counted under the **lowest** key version, so all servers use the same row.
-
-### Things to weigh
-
-- **NIST** asks to disable a login after at most 100 failures in a row. The default slows an attacker to 10 tries per day after the 60th, but does not disable the login. If you must follow this rule strictly, use `shinkai.Permanent`.
-- **Lockout risk:** anyone who knows an email can keep that person from logging in. After the first 60 failures, 10 requests a day are enough to continue the 1-day ban without end. With `Permanent` it lasts until an admin acts. The [design review](../../review.md#proposed-changes) proposes a fix.
+With a direct call you must pass the client's IP; without it the call is refused. The returned error hides the same reasons as HTTP.
 
 ## Queries
 
-**1. Count the try** (step 6)
+**1. Count a try, before checking it.** No row back means: blocked now.
 
 | Parameter | Meaning |
 |---|---|
-| `$1`, `$2` | kind and email hash |
-| `$3` | failures before a ban |
-| `$4` | short ban in seconds |
-| `$5` | number of short bans; negative = never a long one |
-| `$6` | long ban in seconds; negative = permanent |
+| `$1`, `$2` | the method (with `device:` in front for a known device), and the hash |
+| `$3` | `tries_per_delay` |
+| `$4` | `delays` in seconds |
+| `$5` | `final.wait` in seconds; NULL = until `Unlock` |
+| `$6` | `reset_after` in seconds |
+| `$7` | the time of the database |
+
+For the PIN, `$3` is 1 and `$4` is the written-out list from [PIN](pin-and-mfa.md#pin).
 
 ```sql
-INSERT INTO shinkai_attempts AS t (kind, lookup_hash, tries, bans, banned_until)
-VALUES ($1, $2,
-    CASE WHEN $3::int > 1 THEN 1 ELSE 0 END,
-    CASE WHEN $3::int > 1 THEN 0 ELSE 1 END,
-    CASE WHEN $3::int > 1 THEN NULL ELSE now() + $4::bigint * interval '1 second' END)
-ON CONFLICT (kind, lookup_hash) DO UPDATE SET
-    tries = CASE WHEN t.tries + 1 >= $3::int THEN 0 ELSE t.tries + 1 END,
-    bans = CASE WHEN t.tries + 1 >= $3::int THEN t.bans + 1 ELSE t.bans END,
-    banned_until = CASE
-        WHEN t.tries + 1 < $3::int THEN NULL
-        WHEN $5::int >= 0 AND t.bans + 1 > $5::int THEN
-            CASE WHEN $6::bigint < 0 THEN 'infinity'::timestamptz ELSE now() + $6::bigint * interval '1 second' END
-        ELSE now() + $4::bigint * interval '1 second' END,
-    updated_at = now()
-WHERE t.banned_until IS NULL OR t.banned_until <= now()
-RETURNING banned_until IS NOT NULL;
+INSERT INTO shinkai_attempts AS t (kind,lookup_hash,tries,banned_until,updated_at)
+VALUES ($1,$2,1,CASE WHEN $3::int=1 THEN $7::timestamptz+make_interval(secs=>($4::float8[])[1]) END,$7)
+ON CONFLICT (kind,lookup_hash) DO UPDATE SET (tries,banned_until,updated_at) = (
+ SELECT n, CASE WHEN n % $3::int <> 0 THEN NULL
+   WHEN n/$3::int <= cardinality($4::float8[]) THEN $7::timestamptz+make_interval(secs=>($4::float8[])[n/$3::int])
+   WHEN $5::float8 IS NULL THEN 'infinity' ELSE $7::timestamptz+make_interval(secs=>$5::float8) END, $7::timestamptz
+ FROM (SELECT CASE WHEN t.updated_at < $7::timestamptz-make_interval(secs=>$6::float8) THEN 1 ELSE t.tries+1 END AS n) x)
+WHERE t.banned_until IS NULL OR t.banned_until<=$7
+RETURNING tries, coalesce(banned_until='infinity',false);
 ```
 
-It reads, decides and writes in one statement, so parallel tries can't overtake each other. If a row comes back, the try may go on; the value says whether this try started a ban. No row means the email is banned.
-
-**2. How long the ban lasts**, only when query 1 returned no row. The ban can end between the two queries, so a result below 1 second, or no row, is answered as 1 second.
+**2. Give a correct try back.** `$3` is the number this try got in query 1. It takes back only itself, never the block of somebody else's tries.
 
 ```sql
-SELECT banned_until = 'infinity',
-       CASE WHEN isfinite(banned_until) THEN ceil(extract(epoch FROM banned_until - now()))::bigint ELSE 0 END
-FROM shinkai_attempts
-WHERE kind = $1 AND lookup_hash = $2 AND banned_until IS NOT NULL;
-```
-
-**3. Find the account** (step 7). `$2` has one hash per configured key.
-
-```sql
-SELECT a.id, a.status, a.password_hash, a.password_version
-FROM shinkai_identifiers i
-JOIN shinkai_accounts a ON a.id = i.account_id
-WHERE i.kind = $1 AND i.lookup_hash = ANY($2::bytea[])
-LIMIT 1;
-```
-
-**4. Create the session** (step 11). `$7` is the password version read in step 7. No row back means the account was disabled or the password changed meanwhile. `FOR SHARE` makes it wait for a change that is still running.
-
-```sql
-INSERT INTO shinkai_sessions (id, account_id, token_hash, client_encrypted, key_version, expires_at)
-SELECT $1, a.id, $3, $4, $5, now() + $6 * interval '1 second'
-FROM shinkai_accounts a
-WHERE a.id = $2 AND a.status = 'active' AND a.password_version = $7
-FOR SHARE
-RETURNING created_at, expires_at;
-```
-
-**5. Give the try back**, after a fault on our side
-
-```sql
-UPDATE shinkai_attempts SET tries = tries - 1
+UPDATE shinkai_attempts
+SET tries = tries - 1, banned_until = CASE WHEN tries = $3 THEN NULL ELSE banned_until END
 WHERE kind = $1 AND lookup_hash = $2 AND tries > 0;
 ```
 
-**6. The same, if that try had started a ban**
+**3. Note a correct step and replace the ticket.** `$1` old ticket hash, `$2` new one, `$3` the step, `$4` `ticket_ttl` in seconds. No row changed means: somebody else used this ticket first.
 
 ```sql
-UPDATE shinkai_attempts SET tries = $3, bans = bans - 1, banned_until = NULL
-WHERE kind = $1 AND lookup_hash = $2 AND banned_until IS NOT NULL AND bans > 0;
+UPDATE shinkai_logins
+SET ticket_hash = $2, done = done || $3::text, challenge = NULL, code_at = NULL,
+    expires_at = least(now() + make_interval(secs => $4), created_at + interval '1 hour')
+WHERE ticket_hash = $1 AND expires_at > now() AND NOT $3::text = ANY(done);
 ```
 
-Also used, from the [shared queries](../../architecture/database.md#shared-queries): "Store the same password in a new form" (step 10) and "Forget failed logins" (step 12).
+**4. Finish the login.** No row back means: already finished or expired, so no session.
 
-## Errors
+```sql
+DELETE FROM shinkai_logins WHERE ticket_hash = $1 AND expires_at > now()
+RETURNING account_id, login_version;
+```
 
-| Status | Code | When |
-|---|---|---|
-| 400 | `LOGIN-VALIDATION` | wrong JSON, email format or password length |
-| 401 | `LOGIN-INVALID` | wrong password, disabled account, unknown email |
-| 403 | `LOGIN-FORBIDDEN` | request from another site, with cookies |
-| 403 | `LOGIN-BANNED` | permanent ban, only when configured |
-| 404 | `LOGIN-NOT-FOUND` | unknown email, only with `Show.Response` |
-| 429 | `LOGIN-RATE-LIMITED` | request limit or temporary ban; see `Retry-After` |
-| 500 | `LOGIN-FAILED` | something failed on our side; with `Show.Response` you see `LOGIN-UNEXPECTED` or `LOGIN-INFRA` (503) instead |
-| 503 | `LOGIN-BUSY` | too many logins at the same moment |
+**5. Take a place for the session.** The account row is locked first, so parallel logins can't get more places than allowed. Rows above the limit are deleted before.
 
-## Security
+| Parameter | Meaning |
+|---|---|
+| `$1`, `$2`, `$3` | account, device type, places for this type |
+| `$4`, `$5`, `$6` | session id, `session_version`, device key |
+| `$7`, `$8`, `$9` | hashes of both tokens, `access_ttl` in seconds |
+| `$10`, `$11`, `$12` | AAL, methods, whether a code by email was proven |
+| `$13` | `max_age` in seconds |
 
-- The token has 256 random bits. The database stores only its SHA-256, so a stolen database contains no usable session.
-- The cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, with the `__Host-` prefix. Scripts can't read it and other subdomains can't set it.
-- The request body can never change settings such as `Show` or the limits.
-- Logs never contain the email, the password or the token.
+```sql
+INSERT INTO shinkai_sessions (account_id, device_type, slot, id, session_version, device_key,
+    access_hash, refresh_hash, expires_at, aal, methods, mfa_proved_at, email_proved_at)
+SELECT $1, $2, coalesce(
+    (SELECT slot FROM shinkai_sessions WHERE account_id = $1 AND device_type = $2 AND device_key = $6 LIMIT 1),
+    (SELECT min(g) FROM generate_series(1, $3::int) g WHERE NOT EXISTS (
+        SELECT 1 FROM shinkai_sessions WHERE account_id = $1 AND device_type = $2 AND slot = g)),
+    (SELECT slot FROM shinkai_sessions WHERE account_id = $1 AND device_type = $2
+     ORDER BY access_hash IS NOT NULL AND created_at > now() - make_interval(secs => $13), refreshed_at, slot LIMIT 1)),
+    $4, $5, $6, $7, $8, now() + make_interval(secs => $9), $10::smallint, $11::text[],
+    CASE WHEN $10::smallint = 2 THEN now() END, CASE WHEN $12::boolean THEN now() END
+ON CONFLICT (account_id, device_type, slot) DO UPDATE SET
+    id = excluded.id, session_version = excluded.session_version, device_key = excluded.device_key,
+    access_hash = excluded.access_hash, refresh_hash = excluded.refresh_hash, previous_refresh_hash = NULL,
+    created_at = now(), refreshed_at = now(), expires_at = excluded.expires_at, aal = excluded.aal,
+    methods = excluded.methods, mfa_proved_at = excluded.mfa_proved_at, email_proved_at = excluded.email_proved_at;
+```
 
 ## Acceptance tests
 
-The module is done when these pass, with pgx and with Bun:
+The module is done when these pass over HTTP, with pgx and with Bun:
 
 | # | Test |
 |---|---|
-| 1 | Unknown email, wrong password and disabled account give byte-identical answers |
-| 2 | Answer times don't separate known from unknown emails |
-| 3 | Bans start at failures 10, 20, 30, 40, 50 (10 minutes) and 60, 70, 80 (1 day), also with two servers and after a restart |
-| 4 | With `Permanent`, failure 60 blocks the login until an unban |
-| 5 | 40 wrong guesses sent at once lead to at most 10 password checks |
-| 6 | The correct password is refused during a ban and works after it |
-| 7 | 5000 parallel requests from one IP against a limit of 1000 let exactly 1000 through |
-| 8 | A made-up `X-Forwarded-For` header does not change the counted IP |
-| 9 | A login that overlaps a password change never leaves a valid session |
-| 10 | Other content types, extra fields, repeated fields and bodies above 8 KiB are refused |
-| 11 | With cookies, a request from another site is refused |
-| 12 | A database failure or a crash never becomes a successful login |
-| 13 | No log line, in any switch state, contains a planted email, password or token |
-| 14 | Every reply that Shinkai writes matches [openapi.yaml](../../openapi.yaml) |
+| 1 | Each login option works. With any step left out, repeated or swapped, there is no session |
+| 2 | The same step 40 times at once is accepted once, and 40 finishes at once give one session |
+| 3 | Unknown address, wrong password and suspended account give the same answer, and answer times don't separate them |
+| 4 | 40 wrong guesses at once lead to at most as many checks as `throttle` allows |
+| 5 | A block for unknown devices never stops a known device or a session |
+| 6 | A password change, a suspension or a removed method during a login gives no session |
+| 7 | A passkey, code or ticket of another account is refused in every step |
+| 8 | A call is refused if its device signature is missing, older than `device_clock_skew`, or made for another call or body |
+| 9 | Other content types, unknown, repeated or differently spelled fields, and too large bodies are refused |
+| 10 | A request from another website is refused, and so is `mobile` from a web page |
+| 11 | A made-up `X-Forwarded-For` doesn't change the counted IP |
+| 12 | A database failure or a crash never becomes a login |
+| 13 | No log line or event contains a planted address, password, PIN, code or token |
+| 14 | Every answer matches [openapi.yaml](../../openapi.yaml) |

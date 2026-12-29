@@ -1,78 +1,99 @@
 # HTTP conventions
 
-These rules apply to every endpoint. The exact contract is in [openapi.yaml](../openapi.yaml).
+These rules apply to every call. The exact contract is in [openapi.yaml](../openapi.yaml).
 
-## Endpoints
+## Calls
 
-| Method and path | Module | Success |
+| Method and path | Does | Page |
 |---|---|---|
-| `POST /v1/login` | [Login](../modules/login/README.md) | 200 with the session |
-| `GET /v1/session` | [Session](../modules/session/README.md) | 200 with who is signed in |
-| `POST /v1/logout` | [Logout](../modules/logout/README.md) | 204 |
+| `GET /v1/login/options` | what the login page can show | [Login](../modules/login/README.md) |
+| `POST /v1/login` | first step | [First step](../modules/login/README.md#first-step) |
+| `POST /v1/login/challenge` | sends a code, or gives the text to sign | [Next steps](../modules/login/README.md#answers-and-next-steps) |
+| `POST /v1/login/step` | one more step | [Next steps](../modules/login/README.md#answers-and-next-steps) |
+| `POST /v1/login/setup` | starts adding a PIN or MFA method that is needed but missing | [Adding a method](../modules/login/pin-and-mfa.md#adding-a-missing-pin-or-mfa-method) |
+| `GET /v1/session` | who is signed in | [Session](../modules/session/README.md) |
+| `POST /v1/session/refresh` | 1 more hour (outline) | [Session](../modules/session/README.md#refresh) |
+| `POST /v1/logout` | ends this session (outline) | [Logout](../modules/logout/README.md) |
 
 Paths are shown as mounted with `sk.Mount(api.Group("/v1"))`. With Fiber you choose them yourself.
 
-## Requests and replies
+## Requests and answers
 
 | Topic | Rule |
 |---|---|
-| Request body | `application/json` only, at most 8 KiB, exactly the documented fields, each once |
-| Success body | plain JSON, `snake_case` names |
-| Error body | JSON:API document, `application/vnd.api+json`, always one error |
-| Times | UTC, RFC 3339 |
-| Ids | UUIDv7 |
-| Caching | every reply has `Cache-Control: no-store` |
+| Request body | `application/json` only, at most 8 KiB (16 KiB when a method is added), only known fields, each once, in exactly this spelling |
+| Answer | plain JSON, `snake_case`. **For a login, only 200 means signed in** |
+| Error | JSON:API document, `application/vnd.api+json`, always one error |
+| Times, ids | UTC in RFC 3339; UUIDv7 |
+| Tokens, keys, signatures | base64url without `=` |
+| Headers | always `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. HSTS is the job of your proxy |
 
-**Why so strict about the body?** Unknown and repeated fields are where two programs can read the same request differently, for example a firewall and Shinkai. Refusing them removes that risk. A plain HTML form post is refused too, so the login page must send JSON.
+**Why so strict?** Unknown and repeated fields are where two programs can read the same request differently, for example a firewall and Shinkai.
 
-## Session transport
+## Device signature
 
-The token that proves a session can travel in two ways. You choose one for the whole project.
+Every device has its own key pair (ECDSA P-256). The private key stays in WebCrypto, Secure Enclave or Android Keystore. Signatures use SHA-256 and are 64 bytes.
 
-| | `Cookie` (default) | `Bearer` |
+| Call | Where | What is signed |
 |---|---|---|
-| Client sends | cookie `__Host-shinkai` | `Authorization: Bearer <token>` |
-| Login returns the token in | `Set-Cookie`: `Path=/; HttpOnly; Secure; SameSite=Lax` | the JSON field `token` |
-| Request from another site | refused with `LOGIN-FORBIDDEN` | not checked, because browsers don't send the token by themselves |
+| `POST /v1/login` | field `device.signature` | 5 lines: `shinkai/v1/login`, `method`, `identifier` as sent (empty if none), `type`, `signed_at` |
+| every call with a ticket | header `Device-Signature` | 2 lines: the name of the call, such as `shinkai/v1/login/step`; the SHA-256 of the body exactly as sent, as base64url |
 
-- Choose **`Cookie`** for websites. Scripts on the page can't read the token.
-- Choose **`Bearer`** for mobile apps and for programs that call your API.
-- `__Host-` cookies need HTTPS. Most browsers make an exception for `localhost`.
-- A request counts as coming from another site when it has an `Origin` header whose host differs from the request's own host.
+Lines are separated by one line feed, with none at the end. A recorded signature can't be used for another guess or another call.
+
+## How tokens travel
+
+| | `web` | `mobile` |
+|---|---|---|
+| Access token | cookie `__Host-shinkai`, `SameSite=Lax` | in the body, then `Authorization: Bearer` |
+| Refresh token | cookie `__Host-shinkai-refresh`, `SameSite=Strict` | in the body |
+
+- Both cookies are `HttpOnly` and `Secure`. Scripts on the page can't read them.
+- Desktop and command-line apps use `mobile`.
+
+## Requests from other websites
+
+- `web` must send `Origin`, and it must be the own host or in `trusted_origins`.
+- `mobile` with an `Origin` or `Sec-Fetch-Site` header is refused. So a script in a web page can't call itself `mobile` and get the tokens in the body.
+- `RequireSession` checks the `Origin` for your own pages too, for everything except reading.
 
 ## Errors
 
-```json
-{"errors":[{"status":"429","code":"LOGIN-RATE-LIMITED","title":"Too many attempts","meta":{"retry_after":600}}]}
+```http
+HTTP/1.1 429 Too Many Requests
+Content-Type: application/vnd.api+json
+Retry-After: 120
+
+{"errors":[{"status":"429","code":"PIN-RATE-LIMITED","title":"Please wait","meta":{"retry_after":120}}]}
 ```
+Programs decide with `code`. `title` follows the language of the person.
 
-- `code` never changes. **Programs decide with it.**
-- `title` is text for people. Change it with `Messages`.
-- `source.pointer` names the wrong field, `/email` or `/password`, when there is one.
-- `meta.retry_after` is the number of seconds to wait. The `Retry-After` header has the same number.
-- `id` is the request id, if your app sets one.
+| Code | Status | When |
+|---|---|---|
+| `LOGIN-VALIDATION` | 400 | wrong input, device signature or device time (`meta.server_time`) |
+| `LOGIN-INVALID` | 401 | in the first step: wrong password, passkey or device lock, unknown address, or the account state forbids login |
+| `LOGIN-CODE-INVALID` | 401 | code by message wrong, used or expired |
+| `LOGIN-EXPIRED` | 401 | ticket unknown, used, expired or signed by another device: start again |
+| `LOGIN-METHOD-OFF` | 403 | this first step isn't in the config |
+| `LOGIN-STEP-UNAVAILABLE` | 403 | a needed step isn't possible for this person, such as no verified email or a removed method. Only after a correct first step |
+| `LOGIN-RATE-LIMITED` | 429 | too many tries or requests |
+| `LOGIN-BUSY` | 503 | too many logins at the same moment |
+| `LOGIN-FAILED` | 500 | our fault |
+| `ORIGIN-FORBIDDEN` | 403 | request from another website |
+| `PIN-INVALID` | 401 | wrong PIN |
+| `PIN-RATE-LIMITED` | 429 | waiting time |
+| `PIN-LOCKED` | 401 | this login ended, start again |
+| `PIN-VALIDATION` | 400 | new PIN too simple, or wrong length |
+| `MFA-INVALID` | 401 | in a later step: wrong authenticator or recovery code, passkey or device lock |
+| `MFA-RATE-LIMITED` | 429 | too many wrong MFA codes |
+| `MFA-REQUIRED` | 403 | a page of your app needs AAL2 |
+| `OIDC-FAILED` | 401 | provider refused, or its answer isn't valid |
+| `OIDC-EMAIL-UNVERIFIED` | 403 | the provider gives no verified email |
+| `OIDC-EMAIL-EXISTS` | 409 | the email has an account that can't be joined |
+| `OIDC-UNKNOWN` | 403 | no account, and creating is off |
+| `SESSION-INVALID` | 401 | not signed in, for any reason |
+| `SESSION-FAILED` | 500 | our fault; never treated as signed in |
 
-### All codes
-
-| Code | Status | Default text | Used by |
-|---|---|---|---|
-| `LOGIN-VALIDATION` | 400 | Invalid input | login |
-| `LOGIN-INVALID` | 401 | Email or password is incorrect | login |
-| `LOGIN-FORBIDDEN` | 403 | Request from another site | login, logout |
-| `LOGIN-BANNED` | 403 | Login is blocked, please contact support | login, only with `LongBan: shinkai.Permanent` |
-| `LOGIN-NOT-FOUND` | 404 | Account not found | login, only with `Show.Response` |
-| `LOGIN-RATE-LIMITED` | 429 | Too many attempts | login |
-| `LOGIN-FAILED` | 500 | Login could not be completed | login |
-| `LOGIN-UNEXPECTED` | 500 | Unexpected error | login, only with `Show.Response` |
-| `LOGIN-INFRA` | 503 | Service unavailable | login, only with `Show.Response` |
-| `LOGIN-BUSY` | 503 | Server is busy | login |
-| `SESSION-INVALID` | 401 | Not signed in | session check |
-| `SESSION-FAILED` | 500 | Session could not be checked | session check, logout, cleaning up |
-| `ACCOUNT-VALIDATION` | 400 | Invalid input | account, Go only |
-| `ACCOUNT-NOT-FOUND` | 404 | Account not found | account, Go only |
-| `ACCOUNT-TAKEN` | 409 | Email is already in use | account, Go only |
-| `ACCOUNT-FAILED` | 500 | Account could not be changed | account, Go only |
-
-`ACCOUNT-*` codes never appear over HTTP in v1. In Go, test for a code with `shinkai.IsCode(err, shinkai.CodeRateLimited)`.
-
-By default some reasons are replaced before the client sees them. See [What is hidden](security.md#what-is-hidden).
+- `meta.retry_after` is the number of seconds to wait; the `Retry-After` header has the same number. A block that only your app can end has neither.
+- Unknown address, wrong password and suspended account look the same, see [What is hidden](security.md#what-is-hidden).
+- New codes and fields may appear later. A client treats an unknown code by its status.
