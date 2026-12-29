@@ -81,6 +81,18 @@ The tests are in the repository and need only Go and a PostgreSQL 18 in `SHINKAI
 - a passkey of another account in every step; passkeys with real browsers, device lock with real phones
 - a fake OIDC provider: wrong signature, `none`, wrong `iss`, `aud`, `nonce`, `state`, old token, unverified email
 
+**Speed**, measured on 2026-12-29: one server and PostgreSQL 18 on the same machine (32 threads), 100,000 accounts, 10 database connections
+
+| What | Result |
+|---|---|
+| session checks | 71,000 a second, 99% within 5 ms. With 40 connections 101,000 |
+| password logins | 275 a second. Each takes 501 ms, because no answer comes earlier than `min_answer_time`; the hash itself needs 64 ms |
+| password and PIN | 1.0 second for both calls |
+| session checks while logins run without end | 99% within 3 ms |
+| 2,048 logins at once | 272 a second succeed, 64% get `LOGIN-BUSY` |
+| codes by email | handed to the mail server after 7 ms; 541 a second in a burst |
+| memory | 28 MiB at the start, 48 MiB after 8 minutes of steady work, 275 MiB with 4,096 open connections |
+
 A test by someone outside before going live is still needed. Reviews by AI agents don't replace it.
 
 ## The first review

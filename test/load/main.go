@@ -1282,6 +1282,9 @@ func (b *bench) soak() error {
 	}()
 	l := b.loginLoad("soak: logins open 50/s", 128, 50)
 	l.time, l.quiet = *soak, true
+	prep, do := l.prep, l.do // signed when sent: the service refuses a signature older than 5 minutes
+	l.prep = func(int) []byte { return nil }
+	l.do = func(c *conn, i int, _ []byte) string { return do(c, i, prep(i)) }
 	var wg sync.WaitGroup
 	wg.Go(func() { b.run("soak", l) })
 	s := b.sessionLoad("soak: session checks open 2000/s", 128, 2000)
