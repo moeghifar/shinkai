@@ -655,6 +655,28 @@ func (s *Settings) check() (warnings []string, err error) {
 	if ttl := s.Cache.SessionTTL; ttl > 0 {
 		warn("cache.session_ttl", fmt.Sprintf("a session ended on another server, by a command or with SQL works up to %v longer here", ttl.D()))
 	}
+	// Allowed, but weaker than NIST SP 800-63B-4 and OWASP ASVS 5 ask for.
+	if s.Session.AAL2MaxAge.D() > 24*time.Hour {
+		warn("session.aal2_max_age", "longer than 24h: NIST asks for a new MFA proof at least once a day")
+	}
+	for _, o := range s.otps() {
+		if o.TTL.D() > 10*time.Minute {
+			warn(o.path+".ttl", "longer than 10m: NIST and ASVS allow a code by message for at most 10 minutes")
+		}
+	}
+	if a := s.Methods.Authenticator; a != nil {
+		if life := a.Period.D() * time.Duration(a.SkewSteps.Back+a.SkewSteps.Ahead+1); life > 2*time.Minute {
+			warn("methods.mfa_authenticator.skew_steps", fmt.Sprintf("a code works for %v: NIST allows at most 2 minutes", life))
+		}
+	}
+	if p := s.Methods.Password; p != nil && p.MinLen < 15 && s.MFA.Mode != "required" && slices.ContainsFunc(s.Login.Options, func(o LoginOption) bool {
+		return len(o.Steps) == 1 && o.Steps[0] == MethodPassword && o.MFA != "required"
+	}) {
+		warn("methods.identifier_password.min_len", "below 15 where the password is the only step: NIST asks for 15 without MFA")
+	}
+	if s.Show.Response {
+		warn("show.response", "answers say why a login failed, and so whether an address has an account: not for production")
+	}
 
 	if len(s.I18n.Locales) == 0 {
 		c.bad("i18n.locales", "at least one is needed")

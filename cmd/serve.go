@@ -38,6 +38,9 @@ func serveCommand(conf config.Config) climd.Command {
 			api := newAPI(conf, set.TrustedOrigins, watch(ctx, pool.Ping, 2*time.Second))
 			sk.Mount(api.Group("/v1"))
 
+			if h := conf.App.Host; conf.App.TLSCert == "" && h != "127.0.0.1" && h != "::1" && h != "localhost" {
+				slog.WarnContext(ctx, "no TLS here: logins are only safe behind a proxy that does TLS, on a private network")
+			}
 			slog.InfoContext(ctx, "listening", "host", conf.App.Host, "port", conf.App.Port, "tls", conf.App.TLSCert != "")
 			err = runBoth(ctx, sk.Run, func(ctx context.Context) error {
 				return api.Run(ctx, net.JoinHostPort(conf.App.Host, strconv.Itoa(conf.App.Port)))
@@ -56,6 +59,10 @@ func serveCommand(conf config.Config) climd.Command {
 // X-Forwarded-For, so nothing else may believe it.
 func newAPI(conf config.Config, trustedOrigins []string, ready func() bool) *xttp.API {
 	off := false
+	hsts := -1 // behind a proxy, HSTS is the job of the proxy
+	if conf.App.TLSCert != "" {
+		hsts = 31536000 // a year, for this host only
+	}
 	c := xttp.Config{
 		Info: xttp.Info{Title: "Shinkai", Version: conf.AppVersion},
 		Fiber: fiber.Config{
@@ -64,7 +71,7 @@ func newAPI(conf config.Config, trustedOrigins []string, ready func() bool) *xtt
 		},
 		RateLimit:    -1, // Shinkai has its own limits, per client IP behind trusted proxies
 		HelmetPreset: xttp.HelmetStrict,
-		Helmet:       helmet.Config{HSTSMaxAge: -1}, // HSTS is the job of your proxy: it counts for the whole domain
+		Helmet:       helmet.Config{HSTSMaxAge: hsts, HSTSExcludeSubdomains: true},
 		Health:       xttp.Health{Ready: func(fiber.Ctx) bool { return ready() }},
 		AccessLog:    &off, // it holds the IP and the path as typed; logRequest doesn't
 		OnResponse:   logRequest,

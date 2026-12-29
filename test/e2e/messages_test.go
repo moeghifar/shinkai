@@ -197,6 +197,10 @@ func testMessages(t *testing.T) {
 		a.signedIn(d, p, a.password(p), 1, "identifier_password")
 		w.inbox.refuse(p.email, true) // so that no mail leaves before all 30 happened
 		n, _, text := good(parallel(30, func(int) *answer { return newApp(c, s, "web").password(p) }))
+		// A mail says how many events there were when its sending began: wait until no try from before the last one runs.
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && d.one(c,
+			`SELECT count(*) FROM shinkai_notices WHERE account_id=$1 AND name='new_device' AND events=30 AND status='waiting'`, p.id) != 1; time.Sleep(20 * time.Millisecond) {
+		}
 		w.inbox.refuse(p.email, false)
 		m := w.inbox.notice(c, p.email, "New device")
 		if n != 30 || !strings.Contains(m.text, "first of 30 times") {
