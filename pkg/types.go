@@ -53,6 +53,7 @@ type TicketCall struct {
 	IP        string
 	Body      []byte
 	Signature string
+	Web       bool // the client is a browser: the Origin was checked. Direct callers set it to the device type they serve
 }
 
 // LoginResult holds exactly one of the two. Only SignedIn means signed in.

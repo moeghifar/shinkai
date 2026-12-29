@@ -1,7 +1,9 @@
 package shinkai
 
 import (
+	"context"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -29,4 +31,68 @@ func ruleOf(method string, t Throttle) CountRule {
 		}
 	}
 	return r
+}
+
+// counter chooses the count: a known device has its own, everybody else shares the one of the address or account.
+func (s *Shinkai) counter(method string, lookup []byte, a *Account, dev []byte) counter {
+	c := counter{kind: method, hash: lookup, rule: ruleOf(method, s.set.throttle(method))}
+	switch {
+	case a != nil && a.KnownDevice:
+		c.kind, c.hash = "device:"+method, s.keys.hash("device", a.ID[:], dev)
+	case method != MethodPassword && addressMethod(method) == "":
+		c.hash = s.keys.hash("account", a.ID[:])
+	}
+	return c
+}
+
+// count counts a try before it is checked.
+func (s *Shinkai) count(ctx context.Context, c counter, a *Account) (Counted, error) {
+	n, err := s.store.Count(ctx, c.kind, c.hash, c.rule)
+	if err == nil && n.OK {
+		s.lock(ctx, c, a, n)
+	}
+	return n, err
+}
+
+// lock notes a block for unknown devices on the account: only to show it, nothing decides with it.
+func (s *Shinkai) lock(ctx context.Context, c counter, a *Account, n Counted) {
+	if a == nil || strings.HasPrefix(c.kind, "device:") || !n.Forever && n.BlockedFor < time.Minute {
+		return
+	}
+	until := time.Now().Add(n.BlockedFor)
+	if n.Forever {
+		until = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	if err := s.store.SetLocked(ctx, a.ID, &until, c.kind); err != nil {
+		s.log.WarnContext(ctx, "shinkai: block not shown on the account", "error", err.Error())
+	}
+}
+
+func blocked(code string, n Counted) error {
+	if n.Forever {
+		return wait(code, 0)
+	}
+	return wait(code, max(1, seconds(n.BlockedFor)))
+}
+
+// clear ends the counts of these methods on the side the person used: this known device, or all unknown devices.
+func (s *Shinkai) clear(ctx context.Context, tx Store, a *Account, dev []byte, methods []string) error {
+	var kinds []string
+	for _, m := range methods {
+		if a.KnownDevice {
+			m = "device:" + m
+		}
+		kinds = append(kinds, m)
+	}
+	hashes := [][]byte{s.keys.hash("device", a.ID[:], dev)}
+	if !a.KnownDevice {
+		hashes = [][]byte{s.keys.hash("account", a.ID[:])}
+		for _, h := range a.Verified {
+			hashes = append(hashes, h)
+		}
+	}
+	if err := tx.ClearCounts(ctx, kinds, hashes); err != nil || a.KnownDevice {
+		return err
+	}
+	return tx.SetLocked(ctx, a.ID, nil, "")
 }
