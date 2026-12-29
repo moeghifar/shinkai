@@ -1,0 +1,5 @@
+{{template "top" .}}<p>Langkah kedua untuk masuk telah ditambahkan ke akun {{.Service}} Anda{{if eq .Detail "mfa_authenticator"}}: aplikasi autentikator{{else if eq .Detail "mfa_passkey"}}: passkey{{else if eq .Detail "mfa_device_lock"}}: kunci perangkat{{end}}.</p>
+<p>Waktu: {{.Time}}{{if gt .Events 1}}. Ini yang pertama dari {{.Events}} kali.{{end}}</p>
+<p>Jika ini Anda, tidak ada yang perlu dilakukan.</p>
+<p>Jika ini bukan Anda, orang lain mungkin tahu cara masuk ke akun Anda. Segera ganti kata sandi dan minta bantuan{{if .Help}}: <a href="{{.Help}}">{{.Help}}</a>{{else}}.{{end}}</p>
+{{template "end" .}}

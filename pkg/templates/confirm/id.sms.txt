@@ -1,0 +1,1 @@
+{{.Code}} adalah kode Anda untuk memastikan bahwa ini memang Anda, sebelum cara masuk {{.Service}} Anda diubah. Berlaku {{.Minutes}} menit. Jangan berikan kepada siapa pun.

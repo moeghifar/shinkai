@@ -1,0 +1,7 @@
+A PIN was set for your {{.Service}} account.
+
+Time: {{.Time}}{{if gt .Events 1}}. This is the first of {{.Events}} times.{{end}}
+
+If this was you, there is nothing to do.
+
+If this was not you, someone else may know how to log in to your account. Change your password and ask for help right away{{if .Help}}: {{.Help}}{{else}}.{{end}}

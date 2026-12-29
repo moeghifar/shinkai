@@ -1,0 +1,7 @@
+Gunakan kode ini untuk memastikan bahwa {{.Service}} bisa menghubungi Anda di sini:
+
+{{.Code}}
+
+Kode berlaku {{.Minutes}} menit. Jangan berikan kode ini kepada siapa pun, termasuk kami.
+
+Jika Anda tidak memintanya, abaikan pesan ini.

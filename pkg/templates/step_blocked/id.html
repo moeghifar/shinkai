@@ -1,0 +1,5 @@
+{{template "top" .}}<p>Seseorang berhasil melewati langkah pertama login ke akun {{.Service}} Anda, tetapi terlalu sering gagal di langkah berikutnya. Kami menghentikannya.{{if eq .Detail "mfa_authenticator"}} Kode dari aplikasi autentikator salah.{{else if eq .Detail "recovery_code"}} Kode pemulihan salah.{{else if eq .Detail "pin"}} PIN salah.{{end}}</p>
+<p>Waktu: {{.Time}}{{if gt .Events 1}}. Ini yang pertama dari {{.Events}} kali.{{end}}</p>
+<p>Jika ini Anda, tidak ada yang perlu dilakukan.</p>
+<p>Jika ini bukan Anda, orang lain mungkin tahu cara masuk ke akun Anda. Segera ganti kata sandi dan minta bantuan{{if .Help}}: <a href="{{.Help}}">{{.Help}}</a>{{else}}.{{end}}</p>
+{{template "end" .}}

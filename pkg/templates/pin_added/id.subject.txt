@@ -1,0 +1,1 @@
+PIN dibuat untuk akun {{.Service}} Anda

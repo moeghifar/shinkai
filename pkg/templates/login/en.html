@@ -1,0 +1,5 @@
+{{template "top" .}}<p>Use this code to log in to {{.Service}}:</p>
+<p style="margin: 24px 0; font-family: monospace; font-size: 32px; font-weight: bold; letter-spacing: 6px;">{{.Code}}</p>
+<p>It works for {{.Minutes}} minute{{if ne .Minutes 1}}s{{end}}. <strong>Never give this code to anyone, not even to us.</strong></p>
+<p>If you didn't ask for it, you can ignore this message.</p>
+{{template "end" .}}

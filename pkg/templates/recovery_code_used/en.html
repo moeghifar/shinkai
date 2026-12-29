@@ -1,0 +1,5 @@
+{{template "top" .}}<p>A recovery code was used to log in to your {{.Service}} account. Each recovery code works only once.</p>
+<p>Time: {{.Time}}{{if gt .Events 1}}. This is the first of {{.Events}} times.{{end}}</p>
+<p>If this was you, there is nothing to do.</p>
+<p>If this was not you, someone else may know how to log in to your account. Change your password and ask for help right away{{if .Help}}: <a href="{{.Help}}">{{.Help}}</a>{{else}}.{{end}}</p>
+{{template "end" .}}

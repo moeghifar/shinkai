@@ -1,0 +1,7 @@
+Gunakan kode ini untuk memastikan bahwa ini memang Anda, sebelum cara masuk {{.Service}} Anda diubah:
+
+{{.Code}}
+
+Kode berlaku {{.Minutes}} menit. Jangan berikan kode ini kepada siapa pun, termasuk kami.
+
+Jika Anda tidak memintanya, abaikan pesan ini.

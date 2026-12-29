@@ -1,0 +1,1 @@
+{{.Code}} is your code to log in to {{.Service}}. It works for {{.Minutes}} minute{{if ne .Minutes 1}}s{{end}}. Never give it to anyone.

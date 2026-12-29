@@ -1,0 +1,7 @@
+Seseorang berhasil melewati langkah pertama login ke akun {{.Service}} Anda, tetapi terlalu sering gagal di langkah berikutnya. Kami menghentikannya.{{if eq .Detail "mfa_authenticator"}} Kode dari aplikasi autentikator salah.{{else if eq .Detail "recovery_code"}} Kode pemulihan salah.{{else if eq .Detail "pin"}} PIN salah.{{end}}
+
+Waktu: {{.Time}}{{if gt .Events 1}}. Ini yang pertama dari {{.Events}} kali.{{end}}
+
+Jika ini Anda, tidak ada yang perlu dilakukan.
+
+Jika ini bukan Anda, orang lain mungkin tahu cara masuk ke akun Anda. Segera ganti kata sandi dan minta bantuan{{if .Help}}: {{.Help}}{{else}}.{{end}}
