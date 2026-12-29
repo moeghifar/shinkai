@@ -45,8 +45,10 @@ type Store interface {
 	NoteLogin(ctx context.Context, id uuid.UUID, graceUsed bool) error                  // first_login_at if empty; grace logins + 1
 	TouchDevice(ctx context.Context, id uuid.UUID, deviceHash []byte) error
 	ForgetDevices(ctx context.Context, id uuid.UUID) error
-	Devices(ctx context.Context, id uuid.UUID) ([][]byte, error) // hashes of all known devices
-	EndSessions(ctx context.Context, id uuid.UUID) error         // raises session_version and login_version
+	// Devices returns the hash of every known device: logged in within the last 90 days.
+	Devices(ctx context.Context, id uuid.UUID) ([][]byte, error)
+	// EndSessions raises session_version and login_version: every session and running login of the account ends.
+	EndSessions(ctx context.Context, id uuid.UUID) error
 
 	// wrong tries
 	// Count counts one try BEFORE it is checked. OK false: blocked now, nothing was counted.
