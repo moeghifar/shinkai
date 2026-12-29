@@ -41,8 +41,8 @@ type Store interface {
 	Rehash(ctx context.Context, id uuid.UUID, old, new string, keyID int64) error
 	// SetPIN sets (hash) or removes (nil) the PIN and raises login_version.
 	SetPIN(ctx context.Context, id uuid.UUID, hash *string, keyID int64) error
-	SetLocked(ctx context.Context, id uuid.UUID, until *time.Time, reason string) error // until nil = clear
-	NoteLogin(ctx context.Context, id uuid.UUID, graceUsed bool) error                  // first_login_at if empty; grace logins + 1
+	SetLocked(ctx context.Context, id uuid.UUID, until *time.Time, reasons ...string) error // the later block stays; until nil ends the blocks of these reasons
+	NoteLogin(ctx context.Context, id uuid.UUID, graceUsed bool) error                      // first_login_at if empty; grace logins + 1
 	TouchDevice(ctx context.Context, id uuid.UUID, deviceHash []byte) error
 	ForgetDevices(ctx context.Context, id uuid.UUID) error
 	// Devices returns the hash of every known device: logged in within the last 90 days.

@@ -170,7 +170,7 @@ func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *dev
 		}
 	}
 	c := s.counter(MethodPassword, lookup, a, dev.hash)
-	try, err := s.count(ctx, c, a)
+	try, err := s.store.Count(ctx, c.kind, c.hash, c.rule)
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +205,7 @@ func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *dev
 		ev.Reason = "status_" + a.Status
 	}
 	if ev.Reason != "" {
+		s.lock(ctx, c, a, try)
 		s.limit.failed(ip)
 		return nil, fail(CodeInvalid, nil)
 	}

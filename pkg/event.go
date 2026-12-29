@@ -21,10 +21,15 @@ type Event struct {
 	AccountID uuid.UUID
 	IP        string
 	Err       error
+	after     []Event // skipped notices: reported when no transaction runs any more
 }
 
 // emit reports to OnEvent and the log. A crash in OnEvent never breaks a login.
 func (s *Shinkai) emit(ctx context.Context, e Event) {
+	for _, x := range e.after {
+		s.emit(ctx, x)
+	}
+	e.after = nil
 	e.Time = time.Now().UTC()
 	defer func() {
 		if r := recover(); r != nil {

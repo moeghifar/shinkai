@@ -328,14 +328,15 @@ func TestMsgNotice(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.st.identity = map[string]string{"email": sealed}
-		err = r.notice(ctx, r.st, &Account{ID: id, Locale: "id", Verified: x.verified}, "pin_added", x.detail)
+		ev := &Event{}
+		err = r.notice(ctx, r.st, ev, &Account{ID: id, Locale: "id", Verified: x.verified}, "pin_added", x.detail)
 		if (err != nil) != x.fails {
 			t.Errorf("%s: %v", x.name, err)
 			continue
 		}
 		if x.skipped != "" || x.fails {
-			if len(r.st.queued) != 0 || !x.fails && (len(r.events) != 1 || r.events[0].Reason != x.skipped) {
-				t.Errorf("%s: queued %d, events %v", x.name, len(r.st.queued), r.events)
+			if len(r.st.queued) != 0 || !x.fails && (len(r.events) != 0 || len(ev.after) != 1 || ev.after[0].Reason != x.skipped) {
+				t.Errorf("%s: queued %d, events %v", x.name, len(r.st.queued), ev.after)
 			}
 			continue
 		}

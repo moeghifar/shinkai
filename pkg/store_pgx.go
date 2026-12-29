@@ -219,11 +219,12 @@ UPDATE shinkai_accounts SET pin_hash = $2::text, pin_set_at = CASE WHEN $2::text
 WHERE id = $1`, id, hash, keyID)
 }
 
-func (s *pgxStore) SetLocked(ctx context.Context, id uuid.UUID, until *time.Time, reason string) error {
-	return s.must(ctx, `
+func (s *pgxStore) SetLocked(ctx context.Context, id uuid.UUID, until *time.Time, reasons ...string) error {
+	return s.exec(ctx, `
 UPDATE shinkai_accounts SET locked_until = $2::timestamptz,
-    lock_reason = CASE WHEN $2::timestamptz IS NOT NULL THEN $3::text END, updated_at = clock_timestamp()
-WHERE id = $1`, id, until, reason)
+    lock_reason = CASE WHEN $2::timestamptz IS NOT NULL THEN ($3::text[])[1] END, updated_at = clock_timestamp()
+WHERE id = $1 AND CASE WHEN $2::timestamptz IS NULL THEN lock_reason = ANY($3::text[])
+    ELSE locked_until IS NULL OR locked_until < $2::timestamptz END`, id, until, reasons)
 }
 
 func (s *pgxStore) NoteLogin(ctx context.Context, id uuid.UUID, graceUsed bool) error {
@@ -736,6 +737,8 @@ WITH q AS (
         OR (s.created_at < now() - interval '365 days' AND s.expires_at <= now())
     LIMIT 1000 FOR UPDATE OF s SKIP LOCKED)
 DELETE FROM shinkai_sessions t USING q WHERE t.id = q.id`, `
+DELETE FROM shinkai_logins WHERE account_id IN (
+    SELECT id FROM shinkai_accounts WHERE status = 'closing' AND status_until <= now())`, ` -- before the accounts: a step locks its login first
 WITH q AS (
     SELECT id FROM shinkai_accounts WHERE status = 'closing' AND status_until <= now() LIMIT 100 FOR UPDATE SKIP LOCKED
 ), c AS (

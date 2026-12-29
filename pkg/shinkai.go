@@ -6,8 +6,10 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
+	"runtime/debug"
 	"time"
 
 	"github.com/moeghifar/libgo/pkg/xerr"
@@ -161,7 +163,8 @@ func call[T any](ctx context.Context, s *Shinkai, action, failure string, fn fun
 	ev := &Event{Action: action, Result: "ok"}
 	start := time.Now()
 	defer func() {
-		if recover() != nil { // the value may hold input: never log it
+		if r := recover(); r != nil { // the value may hold input: only its type is logged
+			s.log.ErrorContext(ctx, "shinkai: login call panicked", "type", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))
 			err = fail(failure, errors.New("panic"))
 		}
 		if err != nil {

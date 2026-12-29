@@ -8,6 +8,7 @@ import (
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -76,6 +77,7 @@ type rig struct {
 	mu   sync.Mutex
 	evs  []shinkai.Event
 	ip   string
+	on   func(shinkai.Event)
 }
 
 // newRig starts Shinkai on a fresh database.
@@ -122,7 +124,15 @@ func newRig(t *testing.T, settings string) *rig {
 	_, _ = rand.Read(key)
 	r.sk, err = shinkai.New(ctx, shinkai.Config{Store: shinkai.PGX(db), MasterKey: key, Settings: set,
 		Senders: shinkai.Senders{Email: r.mail, SMS: r.mail, WhatsApp: r.mail}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		OnEvent: func(_ context.Context, e shinkai.Event) { r.mu.Lock(); r.evs = append(r.evs, e); r.mu.Unlock() }})
+		OnEvent: func(_ context.Context, e shinkai.Event) {
+			r.mu.Lock()
+			r.evs = append(r.evs, e)
+			on := r.on
+			r.mu.Unlock()
+			if on != nil {
+				on(e)
+			}
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,5 +531,87 @@ func TestStuckDatabase(t *testing.T) {
 	slog.New(slog.NewJSONHandler(&out, nil)).Info("x", "login", *s)
 	if strings.Contains(out.String(), string(s.AccessToken)) || strings.Contains(fmt.Sprintf("%+v", s), string(s.AccessToken)) {
 		t.Error("a token can be printed")
+	}
+}
+
+// OnEvent may use the database itself, so it must never run while a login holds its locks.
+func TestOnEventOutsideOfTransactions(t *testing.T) {
+	r := newRig(t, `{"notices":{"send":{"new_device":false}}}`)
+	r.account("budi@example.com")
+	r.signedIn2(r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword))
+	seen := make(chan error, 10)
+	r.mu.Lock()
+	r.on = func(e shinkai.Event) {
+		if e.Action == "notice" {
+			_, err := r.db.Exec(context.Background(), `SELECT 1 FROM shinkai_accounts WHERE id = $1 FOR UPDATE NOWAIT`, e.AccountID)
+			seen <- err
+		}
+	}
+	r.mu.Unlock()
+	r.signedIn2(r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword))
+	select {
+	case err := <-seen:
+		if err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("no event for the skipped notice")
+	}
+}
+
+// The 10th try is counted before it is checked: if it is right, nothing may show a block.
+func TestCorrectTryShowsNoBlock(t *testing.T) {
+	r := newRig(t, `{"login":{"options":[{"steps":["identifier_password","pin"]}]},"methods":{"pin":{}},"mfa":{"confirm":"login"},`+mail+`}`)
+	id := r.account("budi@example.com")
+	locked := func() (reason *string) {
+		if err := r.db.QueryRow(context.Background(), `SELECT lock_reason FROM shinkai_accounts WHERE id=$1`, id).Scan(&reason); err != nil {
+			t.Fatal(err)
+		}
+		return reason
+	}
+	for range 9 {
+		_, err := r.start(newDevice(), "identifier_password", "budi@example.com", "salah salah salah")
+		want(t, err, shinkai.CodeInvalid)
+	}
+	res, err := r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword)
+	r.missing(res, err, "setup", "pin")
+	if x := locked(); x != nil {
+		t.Fatal("shows a block after a correct try:", *x)
+	}
+	_, err = r.start(newDevice(), "identifier_password", "budi@example.com", "salah salah salah")
+	want(t, err, shinkai.CodeInvalid)
+	if x := locked(); x == nil || *x != "identifier_password" {
+		t.Fatal("a real block isn't shown")
+	}
+}
+
+// A correct password must not count as wrong when the login is refused after it.
+func TestRefusedLoginKeepsNoTry(t *testing.T) {
+	r := newRig(t, `{"methods":{"mfa_authenticator":{},"recovery_codes":{}},"mfa":{"methods":["mfa_authenticator"]}}`)
+	id := r.account("budi@example.com")
+	if _, err := r.db.Exec(context.Background(), `INSERT INTO shinkai_factors (id, account_id, kind, status, public_key, credential_lookup)
+		VALUES (gen_random_uuid(), $1, 'passkey', 'active', '\x00', sha256('x'))`, id); err != nil {
+		t.Fatal(err)
+	}
+	for range 12 {
+		_, err := r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword)
+		want(t, err, shinkai.CodeStepUnavailable)
+	}
+}
+
+// A username has nothing to prove. An email needs WithVerified.
+func TestUsernameLogin(t *testing.T) {
+	r := newRig(t, `{"identity":{"schema":{"type":"object","required":["username"],"additionalProperties":false,"properties":{
+		"username":{"type":"string","pattern":"^[a-z][a-z0-9._-]{2,31}$"},"email":{"type":"string","format":"email"}}},
+		"identifiers":[{"field":"email","type":"email"},{"field":"username","type":"username"}]}}`)
+	values := map[string]any{"username": "budi", "email": "budi@example.com"}
+	if _, err := r.sk.Account.Create(context.Background(), values, shinkai.WithPassword(goodPassword)); err != nil {
+		t.Fatal(err)
+	}
+	r.signedIn2(r.start(newDevice(), "identifier_password", "Budi", goodPassword))
+	_, err := r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword)
+	want(t, err, shinkai.CodeInvalid)
+	if _, err := r.sk.Account.Create(context.Background(), values, shinkai.WithPassword(goodPassword)); !errors.Is(err, shinkai.ErrTaken) {
+		t.Fatal("the same username twice:", err)
 	}
 }

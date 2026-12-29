@@ -36,7 +36,7 @@ Whether `ResetMFA` and `ResetPIN` also end all sessions is settled when the func
 
 ## Rules
 
-- Emails and phones from `Create` count as **not verified**, unless you say `WithVerified("email")`.
+- Emails and phones from `Create` count as **not verified**, unless you say `WithVerified("email")`. Usernames and other texts have nothing to prove: they work at once.
 - "This email already has an account" reveals that it exists. Don't show it on a public signup page; send a mail instead.
 - Every write checks the whole set of values against your schema. Errors name the field, never the value.
 - After `Delete`, database backups still contain the person until you delete those.

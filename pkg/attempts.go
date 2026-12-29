@@ -45,16 +45,7 @@ func (s *Shinkai) counter(method string, lookup []byte, a *Account, dev []byte) 
 	return c
 }
 
-// count counts a try before it is checked.
-func (s *Shinkai) count(ctx context.Context, c counter, a *Account) (Counted, error) {
-	n, err := s.store.Count(ctx, c.kind, c.hash, c.rule)
-	if err == nil && n.OK {
-		s.lock(ctx, c, a, n)
-	}
-	return n, err
-}
-
-// lock notes a block for unknown devices on the account: only to show it, nothing decides with it.
+// lock notes after a wrong try a block for unknown devices on the account: only to show it, nothing decides with it.
 func (s *Shinkai) lock(ctx context.Context, c counter, a *Account, n Counted) {
 	if a == nil || strings.HasPrefix(c.kind, "device:") || !n.Forever && n.BlockedFor < time.Minute {
 		return
@@ -63,6 +54,7 @@ func (s *Shinkai) lock(ctx context.Context, c counter, a *Account, n Counted) {
 	if n.Forever {
 		until = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 	}
+	s.emit(ctx, Event{Action: "account", Method: c.kind, Result: "locked", AccountID: a.ID})
 	if err := s.store.SetLocked(ctx, a.ID, &until, c.kind); err != nil {
 		s.log.WarnContext(ctx, "shinkai: block not shown on the account", "error", err.Error())
 	}
@@ -94,5 +86,5 @@ func (s *Shinkai) clear(ctx context.Context, tx Store, a *Account, dev []byte, m
 	if err := tx.ClearCounts(ctx, kinds, hashes); err != nil || a.KnownDevice {
 		return err
 	}
-	return tx.SetLocked(ctx, a.ID, nil, "")
+	return tx.SetLocked(ctx, a.ID, nil, methods...)
 }

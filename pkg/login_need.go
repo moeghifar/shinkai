@@ -89,11 +89,11 @@ func (r rules) need(first string, done []string, a has) (action string, methods 
 		return actVerify, usable
 	}
 	setMFA := mode == "required" && len(a.Factors) == 0 && !a.Grace
-	if (setPIN || setMFA) && r.confirm != "login" && !did(MethodEmailOTP) && !did(MethodPhoneOTP) && !proved {
+	if (setPIN || setMFA) && r.confirm != "login" && !did(MethodEmailOTP) && !did(MethodPhoneOTP) && !did(MethodPasskey) {
 		switch { // confirm before something is added
 		case a.Email && r.set(MethodEmailOTP):
 			return actVerify, []string{MethodEmailOTP}
-		case a.Phone && r.set(MethodPhoneOTP):
+		case !a.Email && a.Phone && r.set(MethodPhoneOTP):
 			return actVerify, []string{MethodPhoneOTP}
 		case a.Email || a.Phone:
 			return actRefuse, nil // an address exists, but no code can be sent: never skip silently

@@ -12,7 +12,7 @@ import (
 )
 
 // newSession is the last part of a login. The account row is locked.
-func (s *Shinkai) newSession(ctx context.Context, tx Store, a *Account, r *LoginRow, dev []byte, done []string) (*SignedIn, error) {
+func (s *Shinkai) newSession(ctx context.Context, ev *Event, tx Store, a *Account, r *LoginRow, dev []byte, done []string) (*SignedIn, error) {
 	set := s.set.Session
 	places := set.MaxDevices[r.DeviceType]
 	if err := tx.TrimSessions(ctx, a.ID, r.DeviceType, places); err != nil {
@@ -38,14 +38,17 @@ func (s *Shinkai) newSession(ctx context.Context, tx Store, a *Account, r *Login
 		}
 	}
 	if !a.KnownDevice && a.FirstLoginAt != nil {
-		if err := s.msg.notice(ctx, tx, a, "new_device", r.DeviceType); err != nil {
+		if err := s.msg.notice(ctx, tx, ev, a, "new_device", r.DeviceType); err != nil {
 			return nil, err
 		}
 	}
-	return out, errors.Join(
-		tx.NoteLogin(ctx, a.ID, graceUsed),
-		tx.TouchDevice(ctx, a.ID, dev),
-		s.clear(ctx, tx, a, dev, done))
+	if err := tx.NoteLogin(ctx, a.ID, graceUsed); err != nil {
+		return nil, err
+	}
+	if err := tx.TouchDevice(ctx, a.ID, dev); err != nil {
+		return nil, err
+	}
+	return out, s.clear(ctx, tx, a, dev, done)
 }
 
 // refreshNonce is what the device signs at the next refresh. A page can't read its refresh cookie, so it gets this.

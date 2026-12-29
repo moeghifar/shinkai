@@ -89,7 +89,7 @@ func TestNoShortcut(t *testing.T) {
 			}
 			if act == actSetup {
 				setups++
-				if r.confirm == "auto" && (a.Email || a.Phone) && !code && !strong {
+				if r.confirm == "auto" && (a.Email || a.Phone) && !code {
 					t.Fatal("setup without a code", r, a, done)
 				}
 				if x == MethodPIN {

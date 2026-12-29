@@ -15,9 +15,9 @@ var fixedWord = regexp.MustCompile(`^[A-Za-z0-9_:.-]{1,64}$`)
 
 // notice queues a security notice in the transaction of the change. No verified email or switched off: only an event.
 // detail is a fixed word: a method, web, mobile, oidc:google.
-func (m *messenger) notice(ctx context.Context, tx Store, a *Account, name, detail string) error {
+func (m *messenger) notice(ctx context.Context, tx Store, ev *Event, a *Account, name, detail string) error {
 	skip := func(why string) error {
-		m.s.emit(ctx, Event{Action: "notice", Method: name, Result: "skipped", Reason: why, AccountID: a.ID})
+		ev.after = append(ev.after, Event{Action: "notice", Method: name, Result: "skipped", Reason: why, AccountID: a.ID})
 		return nil
 	}
 	set := m.s.set.Notices

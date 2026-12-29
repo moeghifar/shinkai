@@ -30,7 +30,8 @@ func WithPassword(p string) AccountOption     { return func(o *accountOptions) {
 func WithPasswordHash(h string) AccountOption { return func(o *accountOptions) { o.passwordHash = h } } // import
 func WithLocale(l string) AccountOption       { return func(o *accountOptions) { o.locale = l } }
 
-// Create adds a person. values follow identity.schema. Without WithVerified an identifier doesn't work for login.
+// Create adds a person. values follow identity.schema. An email or phone works for login only
+// when it is proven: see WithVerified.
 func (a *Accounts) Create(ctx context.Context, values map[string]any, opts ...AccountOption) (uuid.UUID, error) {
 	s, id := a.s, uuid.Must(uuid.NewV7())
 	n, err := s.newAccount(ctx, id, values, opts) // hashing takes time: not inside the transaction
@@ -61,7 +62,8 @@ func (s *Shinkai) newAccount(ctx context.Context, id uuid.UUID, values map[strin
 	}
 	for _, f := range s.set.Identity.Identifiers {
 		if v, ok := doc[f.Field].(string); ok {
-			n.Identifiers = append(n.Identifiers, NewIdentifier{f.Field, s.lookup(f.Field, v), slices.Contains(o.verified, f.Field)})
+			n.Identifiers = append(n.Identifiers, NewIdentifier{f.Field, s.lookup(f.Field, v),
+				f.Type != "email" && f.Type != "phone" || slices.Contains(o.verified, f.Field)})
 		}
 	}
 	if len(n.Identifiers) == 0 {

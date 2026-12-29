@@ -21,6 +21,12 @@ func (l *Login) Step(ctx context.Context, c TicketCall) (*LoginResult, error) {
 		if !slices.Contains(methods, t.body.Method) || act != actVerify && act != actSetup {
 			return nil, invalid("/method", nil)
 		}
+		if len(t.row.Done) == 0 && (t.acc == nil || !t.acc.KnownDevice) {
+			if n := l.s.limit.blocked(t.ip); n > 0 {
+				ev.Reason = "ip_limit"
+				return nil, wait(CodeRateLimited, n)
+			}
+		}
 		p, err := l.prove(ctx, ev, t, act == actSetup)
 		if err != nil {
 			if len(t.row.Done) == 0 {
@@ -55,7 +61,7 @@ var errUsed = errors.New("used by another request")
 func (l *Login) prove(ctx context.Context, ev *Event, t *ticket, setup bool) (*proof, error) {
 	switch m := t.body.Method; {
 	case m == MethodPIN && setup:
-		return l.newPIN(ctx, t)
+		return l.newPIN(ctx, ev, t)
 	case m == MethodPIN:
 		return l.pin(ctx, ev, t)
 	case m == MethodAuthenticator && setup:
@@ -77,10 +83,10 @@ func (l *Login) code(ctx context.Context, ev *Event, t *ticket) (*proof, error) 
 	}
 	c := s.counter(m, t.row.Lookup, t.acc, t.dev)
 	try, err := s.msg.check(ctx, t.row, m, s.purpose(t.row, m), t.body.Code, c)
-	if try.OK {
-		s.lock(ctx, c, t.acc, try)
-	}
 	if err != nil {
+		if try.OK && IsCode(err, CodeCodeInvalid) {
+			s.lock(ctx, c, t.acc, try)
+		}
 		return nil, err
 	}
 	if t.acc == nil || len(t.row.Done) == 0 && !current(t.acc, t.row) { // looks like a wrong code
@@ -109,7 +115,7 @@ func (l *Login) code(ctx context.Context, ev *Event, t *ticket) (*proof, error) 
 func (l *Login) pin(ctx context.Context, ev *Event, t *ticket) (*proof, error) {
 	s := l.s
 	c := s.counter(MethodPIN, nil, t.acc, t.dev)
-	try, err := s.count(ctx, c, t.acc)
+	try, err := s.store.Count(ctx, c.kind, c.hash, c.rule)
 	if err != nil {
 		return nil, err
 	}
@@ -132,16 +138,19 @@ func (l *Login) pin(ctx context.Context, ev *Event, t *ticket) (*proof, error) {
 		return &proof{method: MethodPIN, try: &taken{c, try.Tries}}, nil
 	}
 	ev.Reason = "wrong_pin"
+	s.lock(ctx, c, t.acc, try)
 	round := len(s.set.Methods.PIN.Throttle.Delays) + 1
 	if try.Tries%round != 0 && try.Tries <= len(c.rule.Delays) {
 		return nil, fail(CodePINInvalid, nil)
 	}
 	// The round is over: this login ends, and the person hears about it. Sessions stay.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout) // a client that hangs up can't stop it
+	defer cancel()
 	if err := s.store.Tx(ctx, func(tx Store) error {
 		if _, err := tx.DeleteLogin(ctx, t.row.TicketHash); err != nil {
 			return err
 		}
-		return s.msg.notice(ctx, tx, t.acc, "step_blocked", MethodPIN)
+		return s.msg.notice(ctx, tx, ev, t.acc, "step_blocked", MethodPIN)
 	}); err != nil {
 		return nil, err
 	}
@@ -149,7 +158,7 @@ func (l *Login) pin(ctx context.Context, ev *Event, t *ticket) (*proof, error) {
 	return nil, fail(CodePINLocked, nil)
 }
 
-func (l *Login) newPIN(ctx context.Context, t *ticket) (*proof, error) {
+func (l *Login) newPIN(ctx context.Context, ev *Event, t *ticket) (*proof, error) {
 	s := l.s
 	v, err := s.values(ctx, s.store, t.acc.ID)
 	if err != nil {
@@ -170,7 +179,7 @@ func (l *Login) newPIN(ctx context.Context, t *ticket) (*proof, error) {
 		if err := tx.SetPIN(ctx, a.ID, &sealed, key); err != nil {
 			return err
 		}
-		return s.msg.notice(ctx, tx, a, "pin_added", MethodPIN)
+		return s.msg.notice(ctx, tx, ev, a, "pin_added", MethodPIN)
 	}}, nil
 }
 
@@ -178,7 +187,7 @@ func (l *Login) newPIN(ctx context.Context, t *ticket) (*proof, error) {
 func (l *Login) second(ctx context.Context, ev *Event, t *ticket, check func() (bool, error)) (*taken, error) {
 	s := l.s
 	c := s.counter(t.body.Method, nil, t.acc, t.dev)
-	try, err := s.count(ctx, c, t.acc)
+	try, err := s.store.Count(ctx, c.kind, c.hash, c.rule)
 	if err != nil {
 		return nil, err
 	}
@@ -194,8 +203,11 @@ func (l *Login) second(ctx context.Context, ev *Event, t *ticket, check func() (
 		return &taken{c, try.Tries}, nil
 	}
 	ev.Reason = "wrong_code"
+	s.lock(ctx, c, t.acc, try)
 	if try.BlockedFor > 0 || try.Forever {
-		if err := s.store.Tx(ctx, func(tx Store) error { return s.msg.notice(ctx, tx, t.acc, "step_blocked", t.body.Method) }); err != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+		defer cancel()
+		if err := s.store.Tx(ctx, func(tx Store) error { return s.msg.notice(ctx, tx, ev, t.acc, "step_blocked", t.body.Method) }); err != nil {
 			return nil, err
 		}
 		s.msg.wake()
@@ -263,8 +275,11 @@ func (l *Login) newAuthenticator(ctx context.Context, ev *Event, t *ticket) (*pr
 	var step int64
 	try, err := l.second(ctx, ev, t, func() (ok bool, err error) {
 		f, err := s.store.Factor(ctx, *t.row.SetupFactor)
-		if err != nil || f.AccountID != t.acc.ID || f.Status != "pending" {
-			return false, errors.Join(errors.New("pending authenticator"), err)
+		if err != nil {
+			return false, err
+		}
+		if f.AccountID != t.acc.ID || f.Status != "pending" {
+			return false, fail(CodeExpired, nil) // the same code sent twice: the other request was first
 		}
 		step, ok, err = s.totp(f, t.body.Code)
 		return ok, err
@@ -286,7 +301,7 @@ func (l *Login) newAuthenticator(ctx context.Context, ev *Event, t *ticket) (*pr
 				return err
 			}
 		}
-		return s.msg.notice(ctx, tx, a, "mfa_added", MethodAuthenticator)
+		return s.msg.notice(ctx, tx, ev, a, "mfa_added", MethodAuthenticator)
 	}}, nil
 }
 
@@ -320,7 +335,7 @@ func (l *Login) recovery(ctx context.Context, ev *Event, t *ticket) (*proof, err
 		if err := used(tx.UseRecoveryCode(ctx, a.ID, h)); err != nil {
 			return err
 		}
-		return s.msg.notice(ctx, tx, a, "recovery_code_used", MethodRecoveryCode)
+		return s.msg.notice(ctx, tx, ev, a, "recovery_code_used", MethodRecoveryCode)
 	}}, nil
 }
 
@@ -330,7 +345,6 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 	s, first := l.s, r.TicketHash == nil
 	var out *LoginResult
 	err := s.store.Tx(ctx, func(tx Store) error {
-		out = nil
 		row, err := r, error(nil)
 		if !first {
 			if row, err = tx.LockLogin(ctx, r.TicketHash); err != nil {
@@ -348,6 +362,9 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 			ev.Reason = "account_changed"
 			if first {
 				return fail(CodeInvalid, nil)
+			}
+			if len(row.Done) == 0 {
+				return fail(CodeCodeInvalid, nil)
 			}
 			return fail(CodeExpired, nil)
 		}
@@ -382,7 +399,7 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 					return fail(CodeExpired, nil)
 				}
 			}
-			in, err := s.newSession(ctx, tx, a, row, dev, done)
+			in, err := s.newSession(ctx, ev, tx, a, row, dev, done)
 			if err != nil {
 				return err
 			}
@@ -416,6 +433,10 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 		return nil
 	})
 	if err != nil {
+		ev.after = nil                                      // rolled back
+		if try != nil && IsCode(err, CodeStepUnavailable) { // the try was right all the same
+			err = errors.Join(err, s.store.TakeBack(ctx, try.kind, try.hash, try.n))
+		}
 		return nil, err
 	}
 	s.msg.wake()

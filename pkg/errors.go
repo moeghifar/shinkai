@@ -55,7 +55,7 @@ var errorTable = map[string]xerr.Error{
 	CodeAccountFailed:   {Status: 500, Title: "Account could not be changed"},
 }
 
-// fail makes an error for a code. cause is for the event and the log only: publicError removes it.
+// fail makes an error for a code. cause is for the event and the log only: public removes it.
 func fail(code string, cause error) *xerr.Error {
 	e := errorTable[code]
 	e.Code = code

@@ -342,9 +342,12 @@ func TestStoreAccounts(t *testing.T) {
 	e.ok(e.SetLocked(ctx, id, &until, "pin"))
 	e.is(scanOne[string](e, `SELECT lock_reason FROM shinkai_accounts WHERE locked_until > now()`), "pin")
 	e.is(get().Status, "active") // only for display
-	e.ok(e.SetLocked(ctx, id, nil, ""))
+	sooner := time.Now().Add(time.Minute)
+	e.ok(e.SetLocked(ctx, id, &sooner, "mfa_authenticator"))
+	e.ok(e.SetLocked(ctx, id, nil, "mfa_authenticator"))
+	e.is(scanOne[string](e, `SELECT lock_reason FROM shinkai_accounts WHERE locked_until > now()`), "pin") // the longer block stays
+	e.ok(e.SetLocked(ctx, id, nil, "identifier_password", "pin"))
 	e.is(scanOne[int](e, `SELECT count(*) FROM shinkai_accounts WHERE locked_until IS NOT NULL OR lock_reason IS NOT NULL`), 0)
-	e.is(e.SetLocked(ctx, uuid.New(), nil, ""), ErrNoRow)
 
 	e.ok(e.NoteLogin(ctx, id, true))
 	first := *get().FirstLoginAt
