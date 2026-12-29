@@ -239,4 +239,4 @@ Each device makes one key pair and keeps it. That is why a stolen ticket is usel
 | `/login` | `device.signature` in the body | `shinkai/v1/login`, `method`, `identifier`, `type`, `signed_at` |
 | `/login/step`, `/login/challenge`, `/login/setup` | header `Device-Signature` | the call, such as `shinkai/v1/login/step`, and the SHA-256 of the body as base64url |
 
-[app.js](../examples/web/app.js) makes the key and both signatures; you can copy those functions. The rules are in [HTTP conventions](architecture/http.md#device-signature).
+For the browser, copy [shinkai.js](../examples/web/shinkai.js): it does all of this, see the [frontend guide](frontend.md). The rules are in [HTTP conventions](architecture/http.md#device-signature).

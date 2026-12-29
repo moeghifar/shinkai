@@ -22,7 +22,7 @@ import (
 	shinkai "github.com/moeghifar/shinkai/pkg"
 )
 
-//go:embed index.html app.js style.css
+//go:embed index.html app.js shinkai.js style.css
 var files embed.FS
 
 // Only our own files, no inline script, no text that becomes HTML, no form that leaves without the script.
@@ -90,6 +90,7 @@ func newAPI() *xttp.API {
 	}
 	page("/", "index.html", "text/html")
 	page("/app.js", "app.js", "text/javascript")
+	page("/shinkai.js", "shinkai.js", "text/javascript")
 	page("/style.css", "style.css", "text/css")
 	return api
 }

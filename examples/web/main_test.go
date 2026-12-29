@@ -10,7 +10,7 @@ import (
 
 func TestPage(t *testing.T) {
 	api := newAPI()
-	for path, contentType := range map[string]string{"/": "text/html", "/app.js": "text/javascript", "/style.css": "text/css"} {
+	for path, contentType := range map[string]string{"/": "text/html", "/app.js": "text/javascript", "/shinkai.js": "text/javascript", "/style.css": "text/css"} {
 		res, err := api.App().Test(httptest.NewRequest("GET", path, nil))
 		if err != nil {
 			t.Fatal(err)
