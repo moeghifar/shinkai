@@ -421,7 +421,7 @@ func TestMFA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err, r.lastReason())
 	}
-	code := totp(set.Secret, time.Now())
+	code := totp(string(set.Secret), time.Now())
 	res, err = r.step(d, tk, "mfa_authenticator", code)
 	s := r.signedIn(res, err, 2, "identifier_password", "email_otp", "mfa_authenticator")
 	if len(s.RecoveryCodes) != 10 {
@@ -434,7 +434,7 @@ func TestMFA(t *testing.T) {
 	tk = r.missing(res, err, "verify", "mfa_authenticator", "recovery_code")
 	_, err = r.step(d2, tk, "mfa_authenticator", code) // used already
 	want(t, err, shinkai.CodeMFAInvalid)
-	rec := s.RecoveryCodes[3]
+	rec := string(s.RecoveryCodes[3])
 	res, err = r.step(d2, tk, "recovery_code", strings.ToLower(strings.ReplaceAll(rec, "-", " ")))
 	r.signedIn(res, err, 2, "identifier_password", "recovery_code")
 	res, err = first(d2)
@@ -446,7 +446,7 @@ func TestMFA(t *testing.T) {
 	if err := r.sk.Account.ResetMFA(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
-	_, err = r.step(d2, tk, "recovery_code", s.RecoveryCodes[4])
+	_, err = r.step(d2, tk, "recovery_code", string(s.RecoveryCodes[4]))
 	want(t, err, shinkai.CodeExpired)
 	_, err = r.sk.Session.Check(context.Background(), string(s.AccessToken))
 	want(t, err, shinkai.CodeSessionInvalid)
@@ -481,4 +481,45 @@ func TestPasswordThrottle(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.signedIn2(r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword))
+}
+
+// Hashing must not hold database connections, and a stuck database must end in an error, never in a session.
+func TestStuckDatabase(t *testing.T) {
+	r := newRig(t, `{}`)
+	r.account("budi@example.com")
+	s := r.signedIn2(r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword))
+	var wg sync.WaitGroup
+	most := int32(0)
+	for i := range 40 {
+		wg.Go(func() {
+			_, err := r.sk.Account.Create(context.Background(), map[string]any{"email": fmt.Sprintf("a%d@example.com", i)}, shinkai.WithPassword(goodPassword))
+			if err != nil && !shinkai.IsCode(err, shinkai.CodeBusy) {
+				t.Error(err)
+			}
+		})
+	}
+	for range 20 {
+		most = max(most, r.db.Stat().AcquiredConns())
+		time.Sleep(5 * time.Millisecond)
+	}
+	wg.Wait()
+	if most > 15 {
+		t.Error("connections held while hashing:", most)
+	}
+	if _, err := r.db.Exec(context.Background(), "ALTER TABLE shinkai_sessions RENAME TO gone"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := r.sk.Session.Check(context.Background(), string(s.AccessToken))
+	if want(t, err, shinkai.CodeSessionFailed); info != nil {
+		t.Fatal(info)
+	}
+	res, err := r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword)
+	if want(t, err, shinkai.CodeFailed); res != nil {
+		t.Fatal(res)
+	}
+	var out strings.Builder
+	slog.New(slog.NewJSONHandler(&out, nil)).Info("x", "login", *s)
+	if strings.Contains(out.String(), string(s.AccessToken)) || strings.Contains(fmt.Sprintf("%+v", s), string(s.AccessToken)) {
+		t.Error("a token can be printed")
+	}
 }

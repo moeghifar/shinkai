@@ -1,6 +1,6 @@
 Perangkat yang belum pernah kami lihat{{if eq .Detail "web"}} (peramban web){{else if eq .Detail "mobile"}} (aplikasi seluler){{end}} telah masuk ke akun {{.Service}} Anda.
 
-Waktu: {{.Time}}{{if gt .Events 1}}. Ini yang pertama dari {{.Events}} kali.{{end}}
+Waktu: {{.Time}}{{if gt .Events 1}}. Ini kejadian pertama dari {{.Events}} kejadian.{{end}}
 
 Jika ini Anda, tidak ada yang perlu dilakukan.
 

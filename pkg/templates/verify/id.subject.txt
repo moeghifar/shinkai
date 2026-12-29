@@ -1,1 +1,1 @@
-Kode untuk memastikan kontak Anda di {{.Service}}
+Kode verifikasi kontak Anda di {{.Service}}

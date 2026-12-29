@@ -2,10 +2,13 @@ package shinkai
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Event is one result for your audit log. It never holds a password, PIN, code, token or address.
@@ -38,9 +41,24 @@ func (s *Shinkai) emit(ctx context.Context, e Event) {
 	lvl := slog.LevelInfo
 	if e.Result == CodeFailed || e.Result == CodeSessionFailed || e.Result == CodeAccountFailed {
 		lvl = slog.LevelError
+		attrs = append(attrs, "cause", category(e.Err))
 	}
 	s.log.Log(ctx, lvl, "shinkai", attrs...)
 	if s.onEvent != nil {
 		s.onEvent(ctx, e)
 	}
+}
+
+// category names a failure without its text: database errors can quote values.
+func category(err error) string {
+	var pg *pgconn.PgError
+	switch {
+	case errors.As(err, &pg):
+		return "postgres " + pg.Code
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	return fmt.Sprintf("%T", err)
 }

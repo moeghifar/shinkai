@@ -1,1 +1,1 @@
-{{.Code}} adalah kode Anda untuk memastikan bahwa ini memang Anda, sebelum cara masuk {{.Service}} Anda diubah. Berlaku {{.Minutes}} menit. Jangan berikan kepada siapa pun.
+{{.Code}} adalah kode konfirmasi {{.Service}} Anda untuk mengubah cara masuk. Berlaku {{.Minutes}} menit. Jangan berikan kepada siapa pun.

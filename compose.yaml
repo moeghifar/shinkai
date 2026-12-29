@@ -46,7 +46,7 @@ services:
     <<: *shinkai
     ports:
       - "127.0.0.1:8080:8080"
-    stop_grace_period: 30s # open requests 10 s, then the worker 10 s
+    stop_grace_period: 40s # open requests 10 s, then the worker 25 s
     depends_on:
       migrate:
         condition: service_completed_successfully

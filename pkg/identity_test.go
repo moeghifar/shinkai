@@ -29,7 +29,7 @@ func testIdentity(t testing.TB) *identity {
 func TestResolve(t *testing.T) {
 	id := testIdentity(t)
 	for in, want := range map[string]string{
-		" Budi@Example.COM ": "email budi@example.com", "0812-3456-7890": "phone +6281234567890", "6281234567890": "phone +6281234567890",
+		" Budi@Example.COM ": "email budi@example.com", "0812-3456-7890": "phone +6281234567890", "6281234567890": "phone +6281234567890", "0062812-34567890": "phone +6281234567890", "006591234567": "phone +6591234567", "a.b@example.com": "email a.b@example.com",
 		"+62 812 3456 7890": "phone +6281234567890", "+1 (202) 555-0100": "phone +12025550100", "3273015708900001": "nik 3273015708900001",
 		"Budi.S": "username budi.s", "": "", "x": "", "a@b": "", "\u212Aevin@example.com": "", "b\u00fcdi@example.com": "", "a@example.com\nb": "",
 		"a@example.com\x00": "", "budi\xff": "", strings.Repeat("a", 64) + "@" + strings.Repeat("b", 190) + ".com": "",

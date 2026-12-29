@@ -12,7 +12,7 @@ import (
 
 // Step proves one more step, or finishes adding a method.
 func (l *Login) Step(ctx context.Context, c TicketCall) (*LoginResult, error) {
-	return call(ctx, l.s, "step", CodeFailed, func(ev *Event) (*LoginResult, error) {
+	return call(ctx, l.s, "step", CodeFailed, func(ctx context.Context, ev *Event) (*LoginResult, error) {
 		t, err := l.open(ctx, ev, c, "step")
 		if err != nil {
 			return nil, err
@@ -48,7 +48,7 @@ type proof struct {
 }
 
 // result is what a step adds to the final answer.
-type result struct{ codes []string }
+type result struct{ codes []Secret }
 
 var errUsed = errors.New("used by another request")
 
@@ -277,9 +277,9 @@ func (l *Login) newAuthenticator(ctx context.Context, ev *Event, t *ticket) (*pr
 			return err
 		}
 		if set := s.set.Methods.RecoveryCodes; set != nil {
-			r.codes = newRecoveryCodes(set.Count)
 			var hashes [][]byte
-			for _, c := range r.codes {
+			for _, c := range newRecoveryCodes(set.Count) {
+				r.codes = append(r.codes, Secret(c))
 				hashes = append(hashes, s.recoveryHash(a.ID, c))
 			}
 			if err := tx.ReplaceRecoveryCodes(ctx, a.ID, hashes); err != nil {

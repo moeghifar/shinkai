@@ -68,6 +68,8 @@ func (x *Sessions) Check(ctx context.Context, token string) (info *SessionInfo, 
 			info, err = nil, failed(errors.New("panic"))
 		}
 	}()
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
 	h := tokenHash(token)
 	if h == nil {
 		return nil, fail(CodeSessionInvalid, nil)

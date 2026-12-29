@@ -151,8 +151,13 @@ func (s *Shinkai) purge(ctx context.Context) {
 	}
 }
 
+// callTimeout ends a call that waits for a stuck database. Hashing and sending places have shorter waits.
+const callTimeout = 15 * time.Second
+
 // call wraps every public login call: shortest answer time, crashes, one event, and an error that hides the reason.
-func call[T any](ctx context.Context, s *Shinkai, action, failure string, fn func(*Event) (T, error)) (out T, err error) {
+func call[T any](ctx context.Context, s *Shinkai, action, failure string, fn func(context.Context, *Event) (T, error)) (out T, err error) {
+	work, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
 	ev := &Event{Action: action, Result: "ok"}
 	start := time.Now()
 	defer func() {
@@ -173,7 +178,7 @@ func call[T any](ctx context.Context, s *Shinkai, action, failure string, fn fun
 			}
 		}
 	}()
-	return fn(ev)
+	return fn(work, ev)
 }
 
 // public copies what the client may see. The cause goes to the event only.

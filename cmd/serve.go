@@ -114,7 +114,8 @@ func watch(ctx context.Context, ping func(context.Context) error, every time.Dur
 	return ok.Load
 }
 
-const workerStop = 10 * time.Second
+// workerStop lets a message that is being sent finish: the default send_timeout and the time to note the result.
+const workerStop = 25 * time.Second
 
 // runBoth ends both when one ends. Without the worker no code would be sent, so its end is an error.
 func runBoth(ctx context.Context, worker, listen func(context.Context) error) error {

@@ -207,7 +207,7 @@ func TestHashPlaces(t *testing.T) {
 }
 
 func TestHashPlacesSmall(t *testing.T) {
-	for _, c := range []struct{ parallel, places, perIP, open int }{{1, 1, 1, 1}, {3, 3, 1, 3}, {4, 4, 1, 3}, {9, 9, 2, 7}} {
+	for _, c := range []struct{ parallel, places, perIP, open int }{{1, 1, 1, 1}, {2, 2, 1, 1}, {3, 3, 1, 2}, {4, 4, 1, 3}, {9, 9, 2, 7}} {
 		if h := newHasher(quickHash, c.parallel, 0); h.places != c.places || h.perIP != c.perIP || h.open != c.open {
 			t.Errorf("%+v: %d %d %d", c, h.places, h.perIP, h.open)
 		}

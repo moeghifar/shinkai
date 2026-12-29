@@ -52,7 +52,7 @@ func clientIP(ip string) (netip.Addr, error) {
 
 // Start is the first step.
 func (l *Login) Start(ctx context.Context, in LoginInput) (*LoginResult, error) {
-	return call(ctx, l.s, "login", CodeFailed, func(ev *Event) (*LoginResult, error) { return l.start(ctx, ev, in) })
+	return call(ctx, l.s, "login", CodeFailed, func(ctx context.Context, ev *Event) (*LoginResult, error) { return l.start(ctx, ev, in) })
 }
 
 func (l *Login) start(ctx context.Context, ev *Event, in LoginInput) (*LoginResult, error) {
@@ -419,7 +419,7 @@ func (s *Shinkai) owns(a *Account) (h has) {
 
 // Challenge sends a code, or sends it again.
 func (l *Login) Challenge(ctx context.Context, c TicketCall) (*ChallengeResult, error) {
-	return call(ctx, l.s, "challenge", CodeFailed, func(ev *Event) (*ChallengeResult, error) {
+	return call(ctx, l.s, "challenge", CodeFailed, func(ctx context.Context, ev *Event) (*ChallengeResult, error) {
 		s := l.s
 		t, err := l.open(ctx, ev, c, "challenge")
 		if err != nil {
@@ -516,7 +516,7 @@ func expiredRow(err error) error {
 
 // Setup starts adding a PIN or MFA method that is needed but missing. nil result: there is nothing to show.
 func (l *Login) Setup(ctx context.Context, c TicketCall) (*SetupResult, error) {
-	return call(ctx, l.s, "setup", CodeFailed, func(ev *Event) (*SetupResult, error) {
+	return call(ctx, l.s, "setup", CodeFailed, func(ctx context.Context, ev *Event) (*SetupResult, error) {
 		s := l.s
 		t, err := l.open(ctx, ev, c, "setup")
 		if err != nil {
@@ -558,6 +558,6 @@ func (l *Login) Setup(ctx context.Context, c TicketCall) (*SetupResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &SetupResult{Secret: text, OTPAuthURL: url}, nil
+		return &SetupResult{Secret: Secret(text), OTPAuthURL: Secret(url)}, nil
 	})
 }

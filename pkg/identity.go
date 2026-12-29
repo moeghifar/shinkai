@@ -33,7 +33,7 @@ var (
 	identityNameRE    = regexp.MustCompile(`\A[a-z][a-z0-9_]{0,31}\z`)
 	identityCountryRE = regexp.MustCompile(`\A[1-9][0-9]{0,2}\z`)
 	identityRE        = map[string]*regexp.Regexp{
-		"email":    regexp.MustCompile(`\A[a-z0-9.!#$%&'*+/=?^_{|}~-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+\z`),
+		"email":    regexp.MustCompile(`\A[a-z0-9!#$%&'*+/=?^_{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_{|}~-]+)*@[a-z0-9-]+(\.[a-z0-9-]+)+\z`),
 		"username": regexp.MustCompile(`\A[a-z][a-z0-9._-]{2,31}\z`),
 		"phone":    regexp.MustCompile(`\A\+[1-9][0-9]{7,14}\z`),
 	}
@@ -146,11 +146,17 @@ func (f *identityLogin) clean(v string) (string, bool) {
 		v = strings.ToLower(v)
 	case "phone":
 		v = identityPhoneSigns.Replace(v)
+		if strings.HasPrefix(v, "00") {
+			v = "+" + v[2:]
+		}
 		if f.Country != "" && strings.HasPrefix(v, "0") {
 			v = "+" + f.Country + v[1:]
 		} else if f.Country != "" && strings.HasPrefix(v, f.Country) {
 			v = "+" + v
 		}
+	}
+	if f.Type == "email" && strings.IndexByte(v, '@') > 64 {
+		return "", false
 	}
 	if re := identityRE[f.Type]; re != nil && !re.MatchString(v) || f.value.Validate(v) != nil {
 		return "", false

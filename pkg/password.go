@@ -77,7 +77,7 @@ func newHasherWithMemory(h HashSettings, maxParallel int, maxWait time.Duration,
 	if h.Algorithm == "scrypt" {
 		places = int(max(1, min(int64(places), memory/scryptMemory(h.LN, 8, h.P))))
 	}
-	n := &hasher{set: h, maxWait: maxWait, places: places, perIP: max(1, places/4), open: places - places/4,
+	n := &hasher{set: h, maxWait: maxWait, places: places, perIP: max(1, places/4), open: max(1, places-max(1, places/4)),
 		memory: memory, usedBy: map[netip.Prefix]int{}}
 	salt, key := make([]byte, 16), make([]byte, n.keyLen())
 	rand.Read(salt)
@@ -104,7 +104,7 @@ func scryptMemory(ln, r, p int) int64 { return 128 * int64(r) * (int64(1)<<ln + 
 
 // fits needs the lock. Memory never stops the only hash, else a small server could never check it.
 func (h *hasher) fits(p *hashPlace) bool {
-	return h.used < h.places && h.usedBy[p.net] < h.perIP && (p.known || h.unknown < h.open) &&
+	return h.used < h.places && (!p.net.IsValid() || h.usedBy[p.net] < h.perIP) && (p.known || h.unknown < h.open) &&
 		(h.used == 0 || p.mem <= h.memory-h.usedMem)
 }
 

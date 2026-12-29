@@ -205,3 +205,9 @@ CREATE TABLE shinkai_devices (                       -- devices that logged in b
     last_login_at   timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, device_key_hash)
 );
+
+-- Deleting an account or a pending authenticator looks for its rows here.
+CREATE INDEX shinkai_logins_account_idx ON shinkai_logins (account_id) WHERE account_id IS NOT NULL;
+CREATE INDEX shinkai_logins_setup_idx ON shinkai_logins (setup_factor) WHERE setup_factor IS NOT NULL;
+CREATE INDEX shinkai_otp_account_idx ON shinkai_otp (account_id) WHERE account_id IS NOT NULL;
+CREATE INDEX shinkai_notices_account_idx ON shinkai_notices (account_id);

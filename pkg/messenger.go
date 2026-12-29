@@ -326,7 +326,7 @@ func (l *minuteLimit) has(proven bool) bool {
 	if time.Since(l.start) >= time.Minute {
 		l.start, l.total, l.other = time.Now(), 0, 0
 	}
-	return l.total < l.max && (proven || l.other < l.max-l.max/4)
+	return l.total < l.max && (proven || l.other < max(1, l.max-max(1, l.max/4)))
 }
 
 func (l *minuteLimit) room(proven bool) bool {

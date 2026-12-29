@@ -1,6 +1,6 @@
 Kode pemulihan telah dipakai untuk masuk ke akun {{.Service}} Anda. Setiap kode pemulihan hanya berlaku sekali.
 
-Waktu: {{.Time}}{{if gt .Events 1}}. Ini yang pertama dari {{.Events}} kali.{{end}}
+Waktu: {{.Time}}{{if gt .Events 1}}. Ini kejadian pertama dari {{.Events}} kejadian.{{end}}
 
 Jika ini Anda, tidak ada yang perlu dilakukan.
 

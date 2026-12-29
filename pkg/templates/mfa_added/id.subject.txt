@@ -1,1 +1,1 @@
-Langkah kedua ditambahkan ke akun {{.Service}} Anda
+Verifikasi dua langkah ditambahkan ke akun {{.Service}} Anda

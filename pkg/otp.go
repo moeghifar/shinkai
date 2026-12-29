@@ -125,7 +125,6 @@ func (m *messenger) sendCode(ctx context.Context, j *OTPJob) error {
 	if left <= 0 {
 		return giveUp("late", nil)
 	}
-	// ponytail: a message put back here has used one of its tries, so on a full server it may get fewer
 	if ok, next := m.rate.take(j.Lane == "proven"); !ok {
 		return finish("waiting", "", next)
 	}

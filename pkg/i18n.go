@@ -22,7 +22,7 @@ var errorTitles = map[string]map[string]string{
 		CodeOriginForbidden: "Permintaan berasal dari situs lain",
 		CodePINInvalid:      "PIN salah",
 		CodePINRateLimited:  "Silakan tunggu sebelum mencoba PIN lagi",
-		CodePINLocked:       "PIN terlalu sering salah, silakan login lagi",
+		CodePINLocked:       "Terlalu banyak PIN yang salah, silakan login lagi",
 		CodePINValidation:   "PIN ini tidak bisa digunakan",
 		CodeMFAInvalid:      "Verifikasi langkah kedua salah",
 		CodeMFARateLimited:  "Terlalu banyak percobaan, silakan tunggu",

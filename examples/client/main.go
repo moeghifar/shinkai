@@ -127,7 +127,10 @@ func (c *client) login(method, identifier string) (*shinkai.SignedIn, error) {
 				return nil, err
 			}
 			if len(s.RecoveryCodes) > 0 {
-				fmt.Fprintf(c.out, "Your recovery codes. You see them only now:\n  %s\n", strings.Join(s.RecoveryCodes, "\n  "))
+				fmt.Fprintln(c.out, "Your recovery codes. You see them only now:")
+				for _, code := range s.RecoveryCodes {
+					fmt.Fprintln(c.out, " ", string(code)) // a Secret prints as [redacted]
+				}
 			}
 			return &s, nil
 		case http.StatusAccepted:
@@ -161,7 +164,7 @@ func (c *client) next(m shinkai.Missing) (*answer, error) {
 			if err := json.Unmarshal(res.body, &s); err != nil {
 				return nil, err
 			}
-			fmt.Fprintf(c.out, "Add this to your authenticator app:\n  %s\n  or type the secret %s\n", s.OTPAuthURL, s.Secret)
+			fmt.Fprintf(c.out, "Add this to your authenticator app:\n  %s\n  or type the secret %s\n", string(s.OTPAuthURL), string(s.Secret))
 		default:
 			return nil, res.problem()
 		}

@@ -221,9 +221,8 @@ func (g *httpGuard) session(c fiber.Ctx, check sessionCheck, protect bool) (*Ses
 		return nil, fail(CodeSessionInvalid, nil) // no event: every visitor who isn't signed in
 	}
 	if protect && fromCookie {
-		switch c.Method() {
-		case fiber.MethodGet, fiber.MethodHead, fiber.MethodOptions:
-		default:
+		reading := c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead || c.Method() == fiber.MethodOptions
+		if !reading || c.Get(fiber.HeaderUpgrade) != "" { // a WebSocket starts as a GET, also from other websites
 			if web, _ := g.origin(c); !web {
 				return nil, g.refuse(c, "session", fail(CodeOriginForbidden, nil), "origin")
 			}

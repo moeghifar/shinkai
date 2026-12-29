@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/moeghifar/libgo/pkg/xerr"
@@ -32,67 +33,85 @@ func WithLocale(l string) AccountOption       { return func(o *accountOptions) {
 // Create adds a person. values follow identity.schema. Without WithVerified an identifier doesn't work for login.
 func (a *Accounts) Create(ctx context.Context, values map[string]any, opts ...AccountOption) (uuid.UUID, error) {
 	s, id := a.s, uuid.Must(uuid.NewV7())
-	return id, a.change(ctx, id, "create", func(tx Store) error {
-		var o accountOptions
-		for _, f := range opts {
-			f(&o)
-		}
-		doc, err := s.id.merge(nil, values)
+	n, err := s.newAccount(ctx, id, values, opts) // hashing takes time: not inside the transaction
+	err = a.change(ctx, id, "create", func(tx Store) error {
 		if err != nil {
 			return err
 		}
-		n := NewAccount{ID: id, Status: "active", Data: map[string]string{}}
-		if o.locale != "" {
-			n.Locale = s.msg.locale(o.locale)
-		}
-		for _, f := range s.set.Identity.Identifiers {
-			if v, ok := doc[f.Field].(string); ok {
-				n.Identifiers = append(n.Identifiers, NewIdentifier{f.Field, s.lookup(f.Field, v), slices.Contains(o.verified, f.Field)})
-			}
-		}
-		if len(n.Identifiers) == 0 {
-			return fail(CodeAccountInvalid, errors.New("no identifier"))
-		}
-		for _, f := range o.verified {
-			if !slices.ContainsFunc(n.Identifiers, func(x NewIdentifier) bool { return x.Field == f }) {
-				return fail(CodeAccountInvalid, errors.New("WithVerified: no such identifier"))
-			}
-		}
-		enc := o.passwordHash
-		if o.password != "" {
-			pw := normalize(string(o.password))
-			if enc != "" || s.set.Methods.Password == nil {
-				return fail(CodeAccountInvalid, errors.New("password and hash, or passwords are off"))
-			}
-			if err := checkNewPassword(s.set.Methods.Password, s.set.ServiceName, pw, texts(doc)); err != nil {
-				return err
-			}
-			if enc, err = s.hash.make(ctx, who{Known: true}, pw); err != nil {
-				return err
-			}
-		} else if enc != "" {
-			if _, _, err := s.hash.verify(ctx, who{Known: true}, "", enc); err != nil { // refuses a form we can't read
-				return fail(CodeAccountInvalid, err)
-			}
-		}
-		for k, v := range doc {
-			b, err := json.Marshal(v)
-			if err != nil {
-				return err
-			}
-			if n.Data[k], n.KeyID, err = s.keys.seal("shinkai_identity", k, id.String(), b); err != nil {
-				return err
-			}
-		}
-		if enc != "" {
-			sealed, key, err := s.keys.seal("shinkai_accounts", "password_hash", id.String(), []byte(enc))
-			if err != nil {
-				return err
-			}
-			n.PasswordHash, n.KeyID = &sealed, key
-		}
 		return tx.InsertAccount(ctx, n)
 	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return id, nil
+}
+
+func (s *Shinkai) newAccount(ctx context.Context, id uuid.UUID, values map[string]any, opts []AccountOption) (NewAccount, error) {
+	n := NewAccount{ID: id, Status: "active", Data: map[string]string{}}
+	var o accountOptions
+	for _, f := range opts {
+		f(&o)
+	}
+	doc, err := s.id.merge(nil, values)
+	if err != nil {
+		return n, err
+	}
+	if o.locale != "" {
+		n.Locale = s.msg.locale(o.locale)
+	}
+	for _, f := range s.set.Identity.Identifiers {
+		if v, ok := doc[f.Field].(string); ok {
+			n.Identifiers = append(n.Identifiers, NewIdentifier{f.Field, s.lookup(f.Field, v), slices.Contains(o.verified, f.Field)})
+		}
+	}
+	if len(n.Identifiers) == 0 {
+		return n, fail(CodeAccountInvalid, errors.New("no identifier"))
+	}
+	for _, f := range o.verified {
+		if !slices.ContainsFunc(n.Identifiers, func(x NewIdentifier) bool { return x.Field == f }) {
+			return n, fail(CodeAccountInvalid, errors.New("WithVerified: no such identifier"))
+		}
+	}
+	enc := o.passwordHash
+	if o.password != "" {
+		pw := normalize(string(o.password))
+		if enc != "" || s.set.Methods.Password == nil {
+			return n, fail(CodeAccountInvalid, errors.New("password and hash, or passwords are off"))
+		}
+		if err := checkNewPassword(s.set.Methods.Password, s.set.ServiceName, pw, texts(doc)); err != nil {
+			return n, err
+		}
+		if enc, err = s.hash.make(ctx, who{}, pw); err != nil {
+			return n, err
+		}
+	} else if enc != "" {
+		start := time.Now()
+		if _, _, err := s.hash.verify(ctx, who{}, "", enc); IsCode(err, CodeBusy) {
+			return n, err
+		} else if err != nil { // a form we can't read
+			return n, fail(CodeAccountInvalid, err)
+		}
+		if time.Since(start) > s.set.Login.MinAnswerTime.D() {
+			s.log.WarnContext(ctx, "shinkai: this imported password form takes longer than login.min_answer_time, so answer times can show that the address has an account")
+		}
+	}
+	for k, v := range doc {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return n, err
+		}
+		if n.Data[k], n.KeyID, err = s.keys.seal("shinkai_identity", k, id.String(), b); err != nil {
+			return n, err
+		}
+	}
+	if enc != "" {
+		sealed, key, err := s.keys.seal("shinkai_accounts", "password_hash", id.String(), []byte(enc))
+		if err != nil {
+			return n, err
+		}
+		n.PasswordHash, n.KeyID = &sealed, key
+	}
+	return n, nil
 }
 
 // Verify marks an identifier as proven. ErrTaken: another account has proven the same value first.

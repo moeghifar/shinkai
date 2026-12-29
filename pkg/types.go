@@ -26,6 +26,14 @@ func (Secret) String() string       { return "[redacted]" }
 func (Secret) GoString() string     { return "[redacted]" }
 func (Secret) LogValue() slog.Value { return slog.StringValue("[redacted]") }
 
+// The JSON log of slog would write the secrets inside these.
+func (LoginInput) LogValue() slog.Value  { return slog.StringValue("[redacted]") }
+func (LoginResult) LogValue() slog.Value { return slog.StringValue("[redacted]") }
+func (SignedIn) LogValue() slog.Value    { return slog.StringValue("[redacted]") }
+func (Missing) LogValue() slog.Value     { return slog.StringValue("[redacted]") }
+func (SetupResult) LogValue() slog.Value { return slog.StringValue("[redacted]") }
+func (Message) LogValue() slog.Value     { return slog.StringValue("[redacted]") }
+
 // Device identifies the client. Key is a P-256 public key (65 bytes, base64url without =).
 // Signature covers 5 lines: shinkai/v1/login, method, identifier as sent, type, signed_at.
 type Device struct {
@@ -74,7 +82,7 @@ type SignedIn struct {
 	RefreshNonce  string    `json:"refresh_nonce"`
 	AccessToken   Secret    `json:"access_token,omitempty"`
 	RefreshToken  Secret    `json:"refresh_token,omitempty"`
-	RecoveryCodes []string  `json:"recovery_codes,omitempty"`
+	RecoveryCodes []Secret  `json:"recovery_codes,omitempty"`
 	MFASetup      *MFASetup `json:"mfa_setup,omitempty"`
 }
 
@@ -105,8 +113,8 @@ type ChallengeResult struct {
 
 // SetupResult is nil for a PIN: there is nothing to show.
 type SetupResult struct {
-	Secret     string `json:"secret"`
-	OTPAuthURL string `json:"otpauth_url"`
+	Secret     Secret `json:"secret"`
+	OTPAuthURL Secret `json:"otpauth_url"`
 }
 
 // Options is what a login page can show.
