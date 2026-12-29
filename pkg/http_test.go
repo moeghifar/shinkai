@@ -26,6 +26,9 @@ import (
 
 const planted = "PLANTED-secret-7f3a"
 
+// The fixture has no login options, so only the login itself says METHOD-OFF: the request passed all outer rules.
+const passed = CodeMethodOff
+
 type httpFixture struct {
 	s      *Shinkai
 	mu     sync.Mutex
@@ -50,6 +53,7 @@ func newHTTPFixture(change func(*Settings)) *httpFixture {
 	f := &httpFixture{}
 	f.s = &Shinkai{set: set, log: slog.New(slog.NewTextHandler(&f.log, nil))}
 	f.s.Login, f.s.Session = &Login{s: f.s}, &Sessions{s: f.s}
+	f.s.limit = newLimiter(DefaultSettings().RateLimit)
 	f.s.onEvent = func(_ context.Context, e Event) {
 		f.mu.Lock()
 		f.events = append(f.events, e)
@@ -167,8 +171,6 @@ func TestHTTPRequestRules(t *testing.T) {
 		s := firstStep("mobile")
 		return s + strings.Repeat(" ", n-len(s))
 	}
-	// The stubs of Login answer with an internal error, so LOGIN-FAILED means: passed all outer rules.
-	const passed = CodeFailed
 	tests := []struct {
 		name, path, body, want string
 		headers                []string
@@ -237,7 +239,7 @@ func TestHTTPStreamedBody(t *testing.T) {
 	app.Post("/login", f.s.LoginHandler())
 	addr := serveHTTP(t, app, nil)
 	ok := firstStep("mobile")
-	if c := rawHTTP(t, addr, "POST /login", ok+strings.Repeat(" ", maxBody-len(ok)), ctJSON).code(t); c != CodeFailed {
+	if c := rawHTTP(t, addr, "POST /login", ok+strings.Repeat(" ", maxBody-len(ok)), ctJSON).code(t); c != passed {
 		t.Error(c)
 	}
 	big := fmt.Sprintf("%x\r\n%s\r\n0\r\n", maxBody+1, ok+strings.Repeat(" ", maxBody+1-len(ok)))
@@ -306,7 +308,7 @@ func TestHTTPOrigin(t *testing.T) {
 				h = append(h, "Host: "+tt.host)
 			}
 			got := rawHTTP(t, addr, "POST /", firstStep("web"), h...).code(t)
-			if want := map[bool]string{true: CodeFailed, false: CodeOriginForbidden}[tt.want]; got != want {
+			if want := map[bool]string{true: passed, false: CodeOriginForbidden}[tt.want]; got != want {
 				t.Fatalf("got %s, want %s", got, want)
 			}
 		})
@@ -323,7 +325,7 @@ func TestHTTPOriginTLS(t *testing.T) {
 	addr := serveHTTP(t, app, func(l net.Listener) net.Listener {
 		return tls.NewListener(l, &tls.Config{Certificates: src.TLS.Certificates})
 	})
-	for origin, want := range map[string]string{"https://" + addr: CodeFailed, "http://" + addr: CodeOriginForbidden} {
+	for origin, want := range map[string]string{"https://" + addr: passed, "http://" + addr: CodeOriginForbidden} {
 		req, _ := http.NewRequest(http.MethodPost, "https://"+addr+"/", strings.NewReader(firstStep("web")))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", origin)
@@ -616,7 +618,6 @@ func TestHTTPSession(t *testing.T) {
 	app.Get("/session", f.s.sessionHandler(check))
 	app.All("/page", f.s.requireSession(check), page)
 	app.All("/aal2", f.s.requireSession(check, WithAAL(2)), page)
-	app.Get("/stub", f.s.RequireSession(), page)
 	addr := serveHTTP(t, app, nil)
 
 	tests := []struct {
@@ -646,7 +647,6 @@ func TestHTTPSession(t *testing.T) {
 		{"page, database", "GET /page", []string{"Authorization: Bearer db"}, CodeSessionFailed},
 		{"page, no result", "GET /page", []string{"Authorization: Bearer nil"}, CodeSessionFailed},
 		{"page, panic", "GET /page", []string{"Authorization: Bearer panic"}, CodeSessionFailed},
-		{"page, stub", "GET /stub", []string{cookie}, CodeSessionFailed},
 		{"page, nobody", "GET /page", nil, CodeSessionInvalid},
 		{"get from elsewhere", "GET /page", []string{cookie, "Origin: http://evil.test"}, ""},
 		{"options", "OPTIONS /page", []string{cookie}, ""},
@@ -727,12 +727,12 @@ func TestMount(t *testing.T) {
 	f.s.Mount(api.Group("/v1"))
 	addr := serveHTTP(t, api.App(), nil)
 	for _, p := range []string{"POST /v1/login", "POST /v1/login/challenge", "POST /v1/login/step", "POST /v1/login/setup"} {
-		body := "{}"
+		body, want := "{}", CodeValidation
 		if p == "POST /v1/login" {
-			body = firstStep("mobile")
+			body, want = firstStep("mobile"), passed
 		}
 		a := rawHTTP(t, addr, p, body, ctJSON)
-		if a.code(t) != CodeFailed || !strings.Contains(a.body, `"id":"`) {
+		if a.code(t) != want || !strings.Contains(a.body, `"id":"`) {
 			t.Errorf("%s: %s", p, a.body)
 		}
 	}
