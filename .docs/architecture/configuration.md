@@ -258,7 +258,7 @@ It shows every block. The values are examples, not all of them defaults.
 | `login.min_answer_time` | `500ms` | no login answer comes earlier |
 | `mfa.mode` | `optional` | `off`, `optional` or `required` |
 | `mfa.confirm` | `auto` | a code by message before a PIN or MFA method is added |
-| `methods.identifier_password.max_parallel` | `0` | passwords hashed at once; 0 = as many as there are processors |
+| `methods.identifier_password.max_parallel` | `0` | passwords hashed at once; 0 = three quarters of the processors, at least 1. The rest stays free for session checks, which would otherwise wait for seconds while many people log in |
 | `methods.oidc.<name>.same_email` | `refuse` | or `join` |
 | `methods.oidc.<name>.new_person` | `refuse` | or `create` |
 | `session.access_ttl`, `max_age` | `1h`, `168h` | access token, whole session |

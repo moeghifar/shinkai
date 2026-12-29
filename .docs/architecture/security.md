@@ -37,7 +37,7 @@ We don't write our own encryption, OIDC checks or passkey checks.
 | Key | Where | Can it be replaced? |
 |---|---|---|
 | master key, 32 random bytes | your secret manager or environment, **never in the database** | yes: set the new one, and the old one as `PreviousMasterKey` |
-| `encrypt` | `shinkai_keys`, encrypted with the master key | yes, with `Account.Rekey`. Nobody needs a new password |
+| `encrypt` | `shinkai_keys`, encrypted with the master key | yes, with `Account.Rekey` (later). Nobody needs a new password |
 | `otp`, for codes by message | the same | yes, at any time |
 | `lookup`, for finding addresses | the same | **no.** Some hashes can't be calculated again from what is stored |
 
@@ -111,7 +111,7 @@ We don't write our own encryption, OIDC checks or passkey checks.
 | IP and identifier | 3 a minute; doesn't stop known devices |
 | server | passwords hashed at once; who waits longer than 2 seconds gets `LOGIN-BUSY`. One IP can use at most a quarter of the places |
 
-A quarter of the hashing places and of the messages per minute is kept for known devices. IPv6 counts per /64, and also per /48 with 10 times the limit. The limit for wrong ones doesn't stop known devices, so others in the same network can't block your phone that way. The 100 requests a minute count for everybody. At most 100,000 counters; the oldest go first. Behind a proxy, `trusted_proxies` must be set: `X-Forwarded-For` is read from the right, and only trusted proxies are skipped.
+A quarter of the hashing places and of the messages per minute is kept for known devices, at least one. With only one place (1 or 2 processors) everybody shares it. IPv6 counts per /64, and also per /48 with 10 times the limit. The limit for wrong ones doesn't stop known devices, so others in the same network can't block your phone that way. The 100 requests a minute count for everybody. At most 100,000 counters; the oldest go first. Behind a proxy, `trusted_proxies` must be set: `X-Forwarded-For` is read from the right, and only trusted proxies are skipped.
 
 ## What is hidden
 
@@ -144,11 +144,12 @@ A quarter of the hashing places and of the messages per minute is kept for known
 | Level | What runs |
 |---|---|
 | every change | tests of the touched rules, login rules with random input, code scan |
-| weekly | fuzzing, race detector, known holes in libraries, secret scan |
+| every push, in CI | all tests with the race detector, known holes in libraries, secret scan |
+| weekly, not set up yet | fuzzing, attacks on the running service |
 | before a release | all rules, tests from `openapi.yaml`, browsers with a virtual passkey, a fake OIDC provider, a red team session, and a tester from outside |
 
 - The rules follow OWASP ASVS 5.0, NIST SP 800-63B-4, RFC 9700 and WebAuthn Level 3.
 - Tests run only against own test systems with made-up data.
 - A finding counts only if it can be repeated, a harmless control case behaves differently, and the proof is in the database. "200 OK" is not proof.
 - No release with an open critical or high finding.
-- Nothing runs yet, because there is no code.
+- What has been tested so far is in the [review](../review.md#tests).

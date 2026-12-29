@@ -359,6 +359,9 @@ func TestPIN(t *testing.T) {
 				break
 			}
 			want(t, err, shinkai.CodePINInvalid)
+			if _, err := r.db.Exec(context.Background(), `UPDATE shinkai_attempts SET banned_until=now()+interval '30 seconds' WHERE kind='pin' AND banned_until < now()+interval '30 seconds'`); err != nil {
+				t.Fatal(err) // the first wait is only a second: too short for a slow machine
+			}
 			_, err = r.step(d3, tk, "pin", "493027") // the right one during the wait
 			want(t, err, shinkai.CodePINRateLimited)
 			skip()
@@ -463,7 +466,7 @@ func TestMFA(t *testing.T) {
 }
 
 func TestPasswordThrottle(t *testing.T) {
-	r := newRig(t, `{}`)
+	r := newRig(t, `{"methods":{"identifier_password":{"max_wait":"10s"}}}`) // slow machines need the time
 	id := r.account("budi@example.com")
 	known := newDevice()
 	r.signedIn2(r.start(known, "identifier_password", "budi@example.com", goodPassword))

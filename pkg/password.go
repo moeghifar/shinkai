@@ -72,7 +72,7 @@ func newHasher(h HashSettings, maxParallel int, maxWait time.Duration) *hasher {
 func newHasherWithMemory(h HashSettings, maxParallel int, maxWait time.Duration, memory int64) *hasher {
 	places := maxParallel
 	if places <= 0 {
-		places = runtime.GOMAXPROCS(0)
+		places = max(1, runtime.GOMAXPROCS(0)*3/4) // with all of them, a rush of logins makes every session check wait
 	}
 	if h.Algorithm == "scrypt" {
 		places = int(max(1, min(int64(places), memory/scryptMemory(h.LN, 8, h.P))))

@@ -4,24 +4,24 @@ Shinkai is a slim login service written in Go. You import it into your own proje
 
 You choose in one JSON file how people log in: password, code by message, PIN, and a second step on top.
 
-> **Shinkai is not ready for real users.** We are building the login now, and there is no refresh or logout yet. Try it with made-up data.
+> **Shinkai is not ready for real users.** The login works, but there is no refresh or logout yet, and nobody outside has tested it. Try it with made-up data.
 
 ## Status
 
 | Part | Status |
 |---|---|
-| Password | being built |
-| Code by email, SMS or WhatsApp | being built |
-| PIN | being built |
-| Authenticator app and recovery codes | being built |
-| Checking who is signed in | being built |
-| Create, verify and unlock accounts, from Go or the command line | being built |
+| Password | works |
+| Code by email, SMS or WhatsApp | works |
+| PIN | works |
+| Authenticator app and recovery codes | works |
+| Checking who is signed in | works |
+| Create, verify and unlock accounts, from Go or the command line | works |
 | Login with Google and other OIDC providers | not yet |
 | Passkey, device lock | not yet |
 | Refresh and logout | not yet, they come right after the login |
 | Bun instead of pgx | not yet |
 
-"Being built" means that the code is on its way into this repository and that parts of it may still be missing. If your config asks for a passkey or device lock, Shinkai refuses to start.
+If your config asks for a passkey or device lock, Shinkai refuses to start. The tests and their results are in the [review](.docs/review.md#tests).
 
 ## Try it with Docker
 

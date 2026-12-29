@@ -104,26 +104,26 @@ A direct call must pass the client's IP, and it delivers the tokens itself.
 ## Code structure
 
 ```
+main.go                    two lines: starts cmd
+cmd/  config/              standalone service, uses pkg/ like everyone else
 pkg/                       package shinkai: the only import
-  shinkai.go               New, and checking the config
-  config.go  errors.go  event.go
-  login.go                 Start, Challenge, Step, Setup
+  shinkai.go  types.go     New, the public types
+  settings.go  errors.go  event.go  i18n.go  json.go
+  login.go  login_step.go  Start, Challenge, Step, Setup
   login_need.go            what is still missing: one function, no database
-  login_password.go  login_otp.go  login_pin.go  login_oidc.go  login_passkey.go  login_device.go
-  mfa.go                   authenticator codes, recovery codes
-  session.go               create and check
-  devices.go               known devices
+  session.go  account.go
   attempts.go  limiter.go  counts in PostgreSQL and in memory
-  otp.go  notice.go  sender_smtp.go  sender_api.go  templates/
-  identity.go  password.go  protect.go
-  http.go                  Mount, Fiber handlers, RequireSession
+  password.go  mfa.go      hashing; authenticator and recovery codes
+  otp.go  notice.go  messenger.go  sender_smtp.go  sender_api.go  templates/
+  identity.go  protect.go  login fields; keys and encryption
+  http.go  http_guard.go   Mount, Fiber handlers, RequireSession
   store.go  store_pgx.go  migrate.go  shinkai_bootstrap.sql
-  bun/                     package shinkaibun, optional
-main.go  cmd/  config/     standalone service, uses pkg/ like everyone else
+examples/                  xttp, fiber, direct, web page, command line client
+test/                      the running service: every flow, load, attacks
 ```
 
 - **One package.** Importers learn one name. File names may still change while building.
-- **Bun is the only exception.** A project that doesn't import it gets no trace of Bun.
+- **Bun is the only exception, later.** It gets its own package, so a project that doesn't import it gets no trace of Bun.
 
 **Style**
 - Plain structs in and out, `ctx` first. No Fiber or pgx types in the public API.
@@ -161,6 +161,8 @@ It uses the package like everyone else, without private shortcuts. It reads the 
 | Reasons are hidden by default | nobody can find out who has an account | exact errors, available with `show` for internal tools |
 
 ## Build order
+
+Steps 1 to 6 and 9 are built. Steps 7 and 8 are not.
 
 | # | Build | Done when |
 |---|---|---|

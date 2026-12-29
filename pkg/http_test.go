@@ -469,6 +469,9 @@ func TestHTTPWriteLogin(t *testing.T) {
 				t.Fatalf("%d %s", a.status, a.body)
 			}
 			cookies := a.header.Values("Set-Cookie")
+			for i := range cookies { // a second can pass before the answer
+				cookies[i] = strings.NewReplacer("=604799;", "=604800;", "=3599;", "=3600;").Replace(cookies[i])
+			}
 			switch {
 			case tt.status == 500:
 				if a.code(t) != CodeFailed || len(cookies) != 0 || strings.Contains(a.body, "acc") {
