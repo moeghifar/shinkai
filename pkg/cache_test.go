@@ -218,6 +218,58 @@ func TestReadsAfterChange(t *testing.T) {
 	}
 }
 
+// A login of somebody else must not stop the sharing, and the end of this session must not be missed.
+func TestSessionChecksShareDuringLogins(t *testing.T) {
+	for name, c := range map[string]struct {
+		own  bool
+		want int32
+	}{"somebody else": {false, 1}, "this account": {true, 2}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				gate, h := make(chan struct{}), rnd()
+				f := &readStore{row: SessionRow{AccountID: uuid.New()}}
+				f.on = func(_ context.Context, n int32) error {
+					if n == 1 {
+						<-gate
+						return nil
+					}
+					time.Sleep(time.Millisecond) // the time of a query, so that the others can join
+					return ErrNoRow              // ended in the meantime
+				}
+				r := newReads(f, CacheSettings{})
+				var alive atomic.Int32
+				check := func() {
+					if _, err := r.SessionByAccess(t.Context(), h, 1, 1); err == nil {
+						alive.Add(1)
+					}
+				}
+				go check()
+				synctest.Wait()
+				id := uuid.New()
+				if c.own {
+					id = f.row.AccountID
+				}
+				if err := r.Tx(t.Context(), func(tx Store) error { return tx.EndSessions(t.Context(), id) }); err != nil {
+					t.Fatal(err)
+				}
+				for range 5 {
+					go check()
+				}
+				synctest.Wait()
+				close(gate)
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if n := f.n.Load(); n != c.want {
+					t.Errorf("%d queries, want %d", n, c.want)
+				}
+				if n := alive.Load(); c.own && n != 0 || !c.own && n != 6 {
+					t.Errorf("%d checks found the session", n)
+				}
+			})
+		})
+	}
+}
+
 func cacheFixture() (*readStore, *reads) {
 	now := time.Now()
 	f := &readStore{row: SessionRow{AccountID: uuid.New(), AAL: 2, MFAProvedAt: &now, Now: now, ExpiresAt: now.Add(time.Hour)}}

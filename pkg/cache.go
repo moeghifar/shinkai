@@ -104,13 +104,18 @@ func (w writes) EndSessions(ctx context.Context, id uuid.UUID) error {
 }
 
 // share runs query once for all callers with the same method and arguments since the last change.
-// A caller whose ctx ends leaves alone. The query has its own time limit and no values of any caller.
 func share[T any](ctx context.Context, r *reads, query func(context.Context) (T, error), method string, args ...[]byte) (T, error) {
+	return join(ctx, r, r.last.Load(), query, method, args...)
+}
+
+// join runs query once for all callers with the same number, method and arguments.
+// A caller whose ctx ends leaves alone. The query has its own time limit and no values of any caller.
+func join[T any](ctx context.Context, r *reads, number uint64, query func(context.Context) (T, error), method string, args ...[]byte) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	key := binary.BigEndian.AppendUint64(make([]byte, 0, 128), r.last.Load())
+	key := binary.BigEndian.AppendUint64(make([]byte, 0, 128), number)
 	key = append(append(key, method...), 0)
 	for _, a := range args {
 		key = append(binary.AppendUvarint(key, uint64(len(a))), a...)
@@ -171,19 +176,37 @@ func (r *reads) Factor(ctx context.Context, id uuid.UUID) (*Factor, error) {
 }
 
 // SessionByAccess is the only read with a cache. accessHash is a SHA-256; web and mobile never change while running.
+// It joins any running query and looks afterwards if this session has changed: else every login of anybody would
+// stop the sharing.
 func (r *reads) SessionByAccess(ctx context.Context, accessHash []byte, web, mobile int) (*SessionRow, error) {
 	if row := r.cached(accessHash); row != nil {
 		return row, nil
 	}
 	places := binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(nil, uint64(web)), uint64(mobile))
-	return share(ctx, r, func(ctx context.Context) (*SessionRow, error) {
+	query := func(ctx context.Context) (*seenSession, error) {
 		number, start := r.last.Load(), time.Now()
 		row, err := r.Store.SessionByAccess(ctx, accessHash, web, mobile)
-		if err == nil && r.sessions != nil {
-			r.sessions.Set([32]byte(accessHash), seenSession{*row, start, number})
+		if err != nil {
+			return nil, err
 		}
-		return row, err
-	}, "SessionByAccess", accessHash, places)
+		s := &seenSession{*row, start, number}
+		if r.sessions != nil {
+			r.sessions.Set([32]byte(accessHash), *s)
+		}
+		return s, nil
+	}
+	s, err := join(ctx, r, 0, query, "SessionByAccess", accessHash, places)
+	if err == nil && r.changedSince(s, accessHash) {
+		s, err = share(ctx, r, query, "SessionByAccess", accessHash, places) // from after the change
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s.SessionRow, nil
+}
+
+func (r *reads) changedSince(s *seenSession, accessHash []byte) bool {
+	return r.slot(accessHash).Load() > s.number || r.slot(s.AccountID[:]).Load() > s.number
 }
 
 // cached returns a session from memory, nil if there is none that still counts.
@@ -197,8 +220,7 @@ func (r *reads) cached(accessHash []byte) *SessionRow {
 	}
 	age := time.Since(s.start)
 	s.Now = s.Now.Add(age) // the clock of the database, at most the time of the query too late: only stricter
-	if age >= r.ttl || !s.Now.Before(s.ExpiresAt) ||
-		r.slot(accessHash).Load() > s.number || r.slot(s.AccountID[:]).Load() > s.number {
+	if age >= r.ttl || !s.Now.Before(s.ExpiresAt) || r.changedSince(&s, accessHash) {
 		return nil
 	}
 	return &s.SessionRow
