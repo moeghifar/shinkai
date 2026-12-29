@@ -461,6 +461,15 @@ func (b *bench) share() error {
 					b.closed(name(p.name, "closed"), p)
 				}
 				b.run("share", b.loginLoad(name("password login", "closed"), cores, 0))
+				for _, p := range []pattern{pages, hot} { // every login changes sessions: does the sharing survive it?
+					var wg sync.WaitGroup
+					l := b.loginLoad("logins beside", 4*cores, 0)
+					l.time, l.quiet = *secs+2*time.Second, true
+					wg.Go(func() { b.measured("share", l) })
+					time.Sleep(time.Second)
+					b.closed(name(p.name+" beside logins", "closed"), p)
+					wg.Wait()
+				}
 				if b.ctx.Err() != nil {
 					return b.ctx.Err()
 				}
