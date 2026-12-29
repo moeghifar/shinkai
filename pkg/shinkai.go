@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/moeghifar/libgo/pkg/xerr"
@@ -185,7 +186,11 @@ func (s *Shinkai) public(err error, failure string, ev *Event) error {
 	pub := *e
 	pub.Err = nil
 	if s.set.Show.Response && ev.Reason != "" {
-		pub.Detail = ev.Reason
+		pub.Meta = maps.Clone(pub.Meta)
+		if pub.Meta == nil {
+			pub.Meta = map[string]any{}
+		}
+		pub.Meta["reason"] = ev.Reason
 	}
 	return &pub
 }

@@ -1363,6 +1363,9 @@ components:
                 additionalProperties: false
                 required: []
                 properties:
+                  reason:
+                    type: string
+                    description: The exact reason. Only with show.response, which is off by default.
                   retry_after:
                     type: integer
                     minimum: 1
