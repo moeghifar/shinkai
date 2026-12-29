@@ -3,6 +3,7 @@ package shinkai_test
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base32"
 	"encoding/binary"
@@ -118,9 +119,7 @@ func newRig(t *testing.T, settings string) *rig {
 		LoginPerIPAndIdentifier: shinkai.Rate{Max: 100000, Per: time.Minute}, RefreshPerIP: shinkai.Rate{Max: 1000, Per: time.Minute}, CodesPerIP: shinkai.Rate{Max: 100000, Per: time.Minute}}
 	r := &rig{t: t, db: db, mail: &box{}, ip: "192.0.2.10"}
 	key := make([]byte, 32)
-	for i := range key {
-		key[i] = byte(i*37 + 11)
-	}
+	_, _ = rand.Read(key)
 	r.sk, err = shinkai.New(ctx, shinkai.Config{Store: shinkai.PGX(db), MasterKey: key, Settings: set,
 		Senders: shinkai.Senders{Email: r.mail, SMS: r.mail, WhatsApp: r.mail}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		OnEvent: func(_ context.Context, e shinkai.Event) { r.mu.Lock(); r.evs = append(r.evs, e); r.mu.Unlock() }})

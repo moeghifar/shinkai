@@ -1078,7 +1078,8 @@ func TestStoreNotices(t *testing.T) {
 	e.ok(e.RetryNotice(ctx, *j, 0, true, "refused"))
 	e.is(claim().Events, 3)
 
-	e.is(e.Tx(ctx, func(s Store) error { n.Name = "pin_added"; e.ok(s.QueueNotice(ctx, n)); return errTodo }), errTodo)
+	stop := errors.New("stop")
+	e.is(e.Tx(ctx, func(s Store) error { n.Name = "pin_added"; e.ok(s.QueueNotice(ctx, n)); return stop }), stop)
 	e.is(scanOne[int](e, `SELECT count(*) FROM shinkai_notices`), 1)
 }
 
