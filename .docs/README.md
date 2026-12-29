@@ -15,6 +15,7 @@ Login ways are combined in one config file: password, code by email or phone, OI
 | ↳ [HTTP conventions](architecture/http.md) | What do requests, signatures, cookies and errors look like? | final for login |
 | ↳ [Database](architecture/database.md) | Which tables exist, and how are they used? | final for login |
 | ↳ [Security](architecture/security.md) | How are data, keys and passwords protected? Which limits apply? | final for login |
+| **[Using the API](usage.md)** | Which call comes next after the login? With examples | matches the code |
 | **[Login](modules/login/README.md)** | Options, the calls, every step, creating the session | final |
 | ↳ [PIN and MFA](modules/login/pin-and-mfa.md) | PIN in the login, MFA methods, adding a missing one | final |
 | ↳ [OIDC](modules/login/oidc.md) | Login with a provider, joining accounts, merging data | final, not built |
@@ -32,6 +33,8 @@ Files for tools:
 - [shinkai_bootstrap.sql](shinkai_bootstrap.sql): the database schema, PostgreSQL 18
 
 ## How to read it
+
+**You build a login page or an app?** Start with [Using the API](usage.md): which call, and when.
 
 1. [Architecture](architecture/README.md): the idea and the [decisions with their reasons](architecture/README.md#decisions-and-reasons).
 2. [Login](modules/login/README.md), then the page of each method you use.
