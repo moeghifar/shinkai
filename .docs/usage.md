@@ -11,6 +11,8 @@ This page is for whoever builds the login page or the app. It covers the login a
 - [When something is wrong](#when-something-is-wrong)
 - [Signing](#signing)
 
+Every scenario with its real requests and answers: [recorded login flows](flows.md).
+
 ## The one rule
 
 You always start with `POST /v1/login`. Then look at the status:

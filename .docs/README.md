@@ -16,6 +16,7 @@ Login ways are combined in one config file: password, code by email or phone, OI
 | ↳ [Database](architecture/database.md) | Which tables exist, and how are they used? | final for login |
 | ↳ [Security](architecture/security.md) | How are data, keys and passwords protected? Which limits apply? | final for login |
 | **[Using the API](usage.md)** | Which call comes next after the login? With examples | matches the code |
+| **[Recorded login flows](flows.md)** | Every scenario call by call, as it really ran, with real mails and authenticator codes | recorded |
 | **[Frontend guide](frontend.md)** | How do I build the login page or app, safely and easily? | matches the code |
 | **[Login](modules/login/README.md)** | Options, the calls, every step, creating the session | final |
 | ↳ [PIN and MFA](modules/login/pin-and-mfa.md) | PIN in the login, MFA methods, adding a missing one | final |
