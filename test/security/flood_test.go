@@ -101,7 +101,7 @@ func TestTableGrowth(t *testing.T) {
 		t.Errorf("more rows than the limits per IP and minute allow")
 	}
 	// after 31 days nothing of this matters: reset_after of the password is 30 days
-	s.exec(`UPDATE shinkai_attempts SET updated_at = updated_at - interval '31 days', banned_until = NULL`)
+	s.exec(`UPDATE shinkai_attempts SET updated_at = updated_at - interval '31 days', reset_at = reset_at - interval '31 days', banned_until = NULL`)
 	s.exec(`UPDATE shinkai_otp SET requested_at = requested_at - interval '31 days', resend_at = resend_at - interval '31 days'`)
 	s.exec(`UPDATE shinkai_logins SET expires_at = now() - interval '1 second'`)
 	s.stop()

@@ -1138,7 +1138,7 @@ func TestStoreFactors(t *testing.T) {
 func TestStorePurge(t *testing.T) {
 	e, ctx := newStoreEnv(t, 5), t.Context()
 	secret, key := "s", int64(1)
-	mail, shared := rnd(), rnd()
+	mail, shared, zero := rnd(), rnd(), rnd()
 	stay := e.account(NewIdentifier{"email", shared, true})
 	leave := e.account(NewIdentifier{"email", mail, true}, NewIdentifier{"phone", rnd(), false})
 	later := e.account()
@@ -1179,13 +1179,15 @@ func TestStorePurge(t *testing.T) {
 		e.ok(err)
 		e.sql(`UPDATE shinkai_attempts SET `+change+` WHERE kind = $1`, kind)
 	}
-	count("old", rnd(), `updated_at = now() - interval '61 minutes'`)
-	count("zero", rnd(), `tries = 0`)
+	count("old", rnd(), `reset_at = now()`)
+	count("zero", rnd(), `tries = 1`)
+	e.sql(`UPDATE shinkai_attempts SET lookup_hash = $1 WHERE kind = 'zero'`, zero)
+	e.ok(e.TakeBack(ctx, "zero", zero, 1))
 	count("leaving", mail, `tries = 1`)
 	count("shared", shared, `tries = 1`)
-	count("young", rnd(), `updated_at = now() - interval '59 minutes'`)
-	count("banned", rnd(), `updated_at = now() - interval '400 days', banned_until = now() + interval '1 hour'`)
-	count("forever", rnd(), `updated_at = now() - interval '400 days', banned_until = 'infinity', tries = 0`)
+	count("young", rnd(), `reset_at = now() + interval '1 minute'`)
+	count("banned", rnd(), `reset_at = now() - interval '9 days', banned_until = now() + interval '1 hour'`)
+	count("forever", rnd(), `reset_at = now() - interval '9 days', banned_until = 'infinity'`)
 
 	good, out, stale := testSession(stay, 9, rnd()), testSession(stay, 9, rnd()), testSession(stay, 9, rnd())
 	expired := testSession(stay, 9, rnd()) // can still be refreshed
@@ -1194,20 +1196,20 @@ func TestStorePurge(t *testing.T) {
 		e.ok(err)
 	}
 	e.ok(e.EndSession(ctx, out.AccessHash))
-	e.sql(`UPDATE shinkai_sessions SET session_version = 0 WHERE id = $1`, stale.ID)
+	e.sql(`UPDATE shinkai_sessions SET created_at = now() - interval '32 days' WHERE id = $1`, stale.ID)
 	e.sql(`UPDATE shinkai_sessions SET expires_at = now() WHERE id = $1`, expired.ID)
 
 	n, err := e.Purge(ctx)
 	e.ok(err)
-	// logins 2501, factor, place, notice, 2 counts, 2 sessions, account. The count of the account isn't in the number.
-	e.is(n, int64(2501+1+1+1+2+2+1))
+	// logins 2501, factor, place, notice, 2 counts, session, account. The count of the account isn't in the number.
+	e.is(n, int64(2501+1+1+1+2+1+1))
 	for _, c := range []struct{ got, want string }{
 		{`SELECT count(*)::text FROM shinkai_logins`, "1"},
 		{`SELECT count(*)::text FROM shinkai_factors`, "3"},
 		{`SELECT count(*)::text FROM shinkai_otp`, "1"},
 		{`SELECT string_agg(status, ',' ORDER BY status) FROM shinkai_notices`, "sent,waiting,waiting"},
 		{`SELECT string_agg(kind, ',' ORDER BY kind) FROM shinkai_attempts`, "banned,forever,shared,young"},
-		{`SELECT count(*)::text FROM shinkai_sessions`, "2"},
+		{`SELECT count(*)::text FROM shinkai_sessions`, "3"},
 		{`SELECT count(*)::text FROM shinkai_accounts`, "2"},
 	} {
 		e.is(scanOne[string](e, c.got), c.want)
@@ -1315,5 +1317,27 @@ func TestStoreIndexes(t *testing.T) {
 	}
 	if checked < 48 {
 		t.Error("statements checked:", checked)
+	}
+}
+
+// Purge runs every hour on tables that grow with the number of people: no statement may need a whole table.
+func TestStorePurgeUsesIndexes(t *testing.T) {
+	e, ctx := newStoreEnv(t, 2), t.Context()
+	tx, err := e.pool.Begin(ctx)
+	e.ok(err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `SET LOCAL enable_seqscan = off`) // the test tables are too small for an index to pay off
+	e.ok(err)
+	for _, sql := range purgeSQL {
+		rows, err := tx.Query(ctx, `EXPLAIN `+sql)
+		e.ok(err)
+		plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		e.ok(err)
+		if p := strings.Join(plan, "\n"); strings.Contains(p, "Seq Scan") {
+			t.Errorf("reads a whole table:\n%s\n%s", sql, p)
+		}
+	}
+	if _, err := e.pool.Exec(ctx, `DELETE FROM shinkai_keys`); err == nil {
+		t.Error("the encryption keys can be deleted")
 	}
 }

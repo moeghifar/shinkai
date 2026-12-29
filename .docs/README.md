@@ -1,6 +1,6 @@
 # Shinkai: design
 
-**Status: the login design is final. There is no product code yet.** Building starts after the owner's go.
+**Status: the login is built and tested.** Not built yet: refresh, logout, OIDC, passkey, device lock, Bun and most account functions. Pages describe them as planned.
 
 Shinkai is a slim authentication service written in Go. You can import it into your own project or run it as a standalone service. Our motto: **Simplicity, Security, Speed.**
 
@@ -17,7 +17,7 @@ Login ways are combined in one config file: password, code by email or phone, OI
 | ↳ [Security](architecture/security.md) | How are data, keys and passwords protected? Which limits apply? | final for login |
 | **[Login](modules/login/README.md)** | Options, the calls, every step, creating the session | final |
 | ↳ [PIN and MFA](modules/login/pin-and-mfa.md) | PIN in the login, MFA methods, adding a missing one | final |
-| ↳ [OIDC](modules/login/oidc.md) | Login with a provider, joining accounts, merging data | final |
+| ↳ [OIDC](modules/login/oidc.md) | Login with a provider, joining accounts, merging data | final, not built |
 | ↳ [Codes and notices](modules/messages/README.md) | Codes by email, SMS and WhatsApp; security notices; how flooding is stopped | final |
 | **[Session](modules/session/README.md)** | Checking who is signed in, refresh, cleaning up | check: final. Refresh: outline |
 | **[Logout](modules/logout/README.md)** | Ending a session | outline |
@@ -39,7 +39,7 @@ Files for tools:
 
 ## What is proven, and what is not
 
-The rules and the SQL were tested in throwaway code on PostgreSQL 18. That code is not in this repository. **Nothing has been tested over HTTP yet**, and neither have real mail servers, real OIDC providers or real passkeys. The full list is in the [security review](review.md#tests).
+The login is tested over HTTP on PostgreSQL 18: every flow, attacks and speed. The tests are in the repository. **Not tested:** real mail, SMS and WhatsApp providers, real browsers, and nobody outside has tested it. The full list is in the [security review](review.md#tests).
 
 ## What changed since the first version of these docs
 

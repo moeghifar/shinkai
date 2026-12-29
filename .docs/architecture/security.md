@@ -131,7 +131,7 @@ A quarter of the hashing places and of the messages per minute is kept for known
 | Crashes | caught in handlers, direct calls, the worker and `OnEvent`; answer `LOGIN-FAILED` |
 | Direct Go calls | a missing IP is refused; the returned error hides the same reasons as HTTP |
 | Database | the standalone service refuses a remote database without `sslmode=verify-full`; the running service has a user without rights to change tables |
-| Keys | empty, all-zero, repeated or wrong master key: no start. A new data key at the latest after 2^31 encryptions |
+| Keys | empty, all-zero, repeated or wrong master key: no start. A new data key is needed after 2^31 encryptions, that is about 1 billion accounts. **Not built yet**, and nothing counts them: it comes with `Rekey` |
 | Imported hashes | cost limits before any work: PBKDF2 5,000,000 rounds, scrypt `ln` 18, Argon2id 256 MiB, bcrypt 14. Places for hashing also depend on the memory limit |
 | Numbers in the config | each has a smallest and largest value |
 | Logs and events | one event per result, with the exact reason; no line breaks from outside; secrets print `[redacted]` |

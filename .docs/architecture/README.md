@@ -43,14 +43,14 @@ This page explains what Shinkai is for, how the code is organised, and why. The 
 |---|---|---|
 | Language | Go | 1.27.5 |
 | Database | PostgreSQL, nothing else. No Redis | 18 |
-| Database access | `jackc/pgx/v5`; Bun as an optional package | 5.14.1 |
+| Database access | `jackc/pgx/v5`; Bun later, as an optional package | 5.14.1 |
 | HTTP | `gofiber/fiber/v3` through `moeghifar/libgo` (`xttp`, `xerr`, `envy`, `climd`) | 3.8.0, 0.6.5 |
-| Encryption, password hashes | `moeghifar/mainecoon` and Go's `crypto/*` | 0.2.4 |
+| Encryption, password hashes | `moeghifar/mainecoon` Go's `crypto/*`, `golang.org/x/crypto` | 0.2.4, 0.62.0 |
 | Counters in memory, and sessions if you turn on the [session cache](../modules/session/README.md#session-cache). Nothing of the login is cached | `maypok86/otter/v2` | 2.4.0 |
 | One query for equal reads at the same time | `golang.org/x/sync` | 0.25.0 |
 | Identity check | `santhosh-tekuri/jsonschema/v6` | 6.0.3 |
-| OIDC client | `coreos/go-oidc/v3`, `golang.org/x/oauth2` | 3.22.0, 0.38.0 |
-| Passkeys | `go-webauthn/webauthn` | 0.18.2 |
+| OIDC client, not built yet | `coreos/go-oidc/v3`, `golang.org/x/oauth2` | 3.22.0, 0.38.0 |
+| Passkeys, not built yet | `go-webauthn/webauthn` | 0.18.2 |
 | Text, languages | `golang.org/x/text` | 0.45.0 |
 | Mail | Go's `net/smtp`, `html/template`, `text/template` | Go |
 
@@ -87,7 +87,7 @@ flowchart LR
 
 **Three ways to use it**
 ```go
-sk, err := shinkai.New(shinkai.Config{
+sk, err := shinkai.New(ctx, shinkai.Config{
 	Store:     shinkai.PGX(pool),
 	MasterKey: masterKey, // 32 random bytes
 	Settings:  settings,  // from shinkai.ParseSettings(file)

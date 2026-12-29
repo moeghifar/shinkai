@@ -80,7 +80,7 @@ type PasswordSettings struct {
 	MaxLen      int          `json:"max_len"`
 	Blocklist   []string     `json:"blocklist"`
 	Hash        HashSettings `json:"hash"`
-	MaxParallel int          `json:"max_parallel"` // 0 = number of processors
+	MaxParallel int          `json:"max_parallel"` // 0 = three quarters of the processors
 	MaxWait     Duration     `json:"max_wait"`
 	Throttle    Throttle     `json:"throttle"`
 }

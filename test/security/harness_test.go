@@ -313,7 +313,7 @@ func (s *svc) liveSessions(account any) int {
 // later moves the counts and sending places d into the past, as if d had passed.
 func (s *svc) later(d time.Duration) {
 	s.t.Helper()
-	s.exec(`UPDATE shinkai_attempts SET banned_until = banned_until - $1::interval, updated_at = updated_at - $1::interval`, d)
+	s.exec(`UPDATE shinkai_attempts SET banned_until = banned_until - $1::interval, updated_at = updated_at - $1::interval, reset_at = reset_at - $1::interval`, d)
 	s.exec(`UPDATE shinkai_otp SET resend_at = resend_at - $1::interval, day_start = day_start - $1::interval, next_at = next_at - $1::interval`, d)
 }
 

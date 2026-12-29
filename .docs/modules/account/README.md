@@ -32,7 +32,7 @@ Go functions for your own signup page, admin page or command. There are no HTTP 
 | PIN or MFA reset | see below | all end | forgotten |
 | identifier, PIN, MFA method or OIDC link changed | stay | the others end | stay |
 
-Whether `ResetMFA` and `ResetPIN` also end all sessions is settled when the functions are built; ending them is the safer choice.
+`ResetMFA` and `ResetPIN` also end all sessions and forget the known devices.
 
 ## Rules
 

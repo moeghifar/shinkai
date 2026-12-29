@@ -21,7 +21,7 @@ erDiagram
 | Table | One row is | Found by |
 |---|---|---|
 | `shinkai_migrations` | an installed schema version | `version` |
-| `shinkai_keys` | a key, encrypted with the master key | `id` |
+| `shinkai_keys` | a key, encrypted with the master key. Other tables name it in `key_id`, without a foreign key: else every new account would lock the same row. A trigger refuses to delete keys | `id` |
 | `shinkai_accounts` | one person: status, password, PIN | `id` |
 | `shinkai_identity` | all values of a person, each encrypted | `account_id` |
 | `shinkai_identifiers` | one login field of a person | `(field, lookup_hash)`, only when verified |
@@ -53,11 +53,11 @@ erDiagram
 | You use | You do |
 |---|---|
 | pgx | `shinkai.Migrate(ctx, pool)`. Applies the file once, can be called again safely, also by several servers at once |
-| Bun | `shinkaibun.RegisterMigration(migrations)` |
+| Bun | `shinkaibun.RegisterMigration(migrations)`, not built yet |
 | other tools | copy `shinkai_bootstrap.sql` into your migrations |
 
 - The file has no `BEGIN` or `COMMIT`, so it works inside your tool's own transaction. Run by hand a second time, it stops with an error and changes nothing.
-- Later changes come as numbered files. The bootstrap file always has the full schema for new installs.
+- Later changes will come as numbered files; today there is only version 1. The bootstrap file always has the full schema for new installs.
 - A Bun rollback never deletes the tables.
 
 ## Rules for queries
@@ -85,7 +85,7 @@ erDiagram
 | running logins, with the pending methods they started | after they expire |
 | rows for codes and notices | 1 day after their last use |
 | counts of wrong tries | after `reset_after` without a try, never during a block |
-| ended sessions | after they end |
+| sessions | 31 days after the login, because no session lives longer than 30. Resetting the PIN or MFA deletes them at once |
 | accounts in `closing` | on their date, together with the counts of their addresses. Counts of the account itself hold no personal data and go after `reset_after` |
 
 Expired rows never work, even if nobody cleans up.

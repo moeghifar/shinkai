@@ -87,7 +87,8 @@ Programs decide with `code`. `title` follows the language of the person.
 | `MFA-INVALID` | 401 | in a later step: wrong authenticator or recovery code, passkey or device lock |
 | `MFA-RATE-LIMITED` | 429 | too many wrong MFA codes |
 | `MFA-REQUIRED` | 403 | a page of your app needs AAL2 |
-| `OIDC-FAILED` | 401 | provider refused, or its answer isn't valid |
+| `ACCOUNT-INVALID`, `ACCOUNT-MISSING`, `ACCOUNT-FAILED` | 400, 404, 500 | only from the Go functions for accounts |
+| `OIDC-FAILED` | 401 | provider refused, or its answer isn't valid. All `OIDC-` codes come with OIDC, not built yet |
 | `OIDC-EMAIL-UNVERIFIED` | 403 | the provider gives no verified email |
 | `OIDC-EMAIL-EXISTS` | 409 | the email has an account that can't be joined |
 | `OIDC-UNKNOWN` | 403 | no account, and creating is off |

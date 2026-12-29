@@ -12,7 +12,7 @@ One JSON file sets the behaviour. Secrets are never in it.
 ## Starting
 
 ```go
-sk, err := shinkai.New(shinkai.Config{
+sk, err := shinkai.New(ctx, shinkai.Config{
 	Store:     shinkai.PGX(pool),
 	MasterKey: masterKey, // 32 random bytes
 	Settings:  settings,  // from shinkai.ParseSettings(file)
@@ -28,7 +28,7 @@ sk, err := shinkai.New(shinkai.Config{
 
 ## Complete example
 
-It shows every block. The values are examples, not all of them defaults.
+It shows every block. The values are examples, not all of them defaults. OIDC, passkey and device lock aren't built yet: with these blocks the service refuses to start. [shinkai.example.json](../../shinkai.example.json) works today.
 
 ```json
 {
@@ -308,7 +308,7 @@ This example: wrong try 10 waits 10 minutes, 20 waits 1 hour, 30, 40 and so on w
 - a template that is missing, doesn't fill, has a code in a notice, or no code in a code mail
 - a line break in `service_name` or `from`; a `help` address that isn't a plain `https` or `mailto` address
 
-The smallest and largest value of each number is fixed in build step 1. Fixed already: `notices.repeat_after` 1 minute to 24 hours, `notices.per_day` 1 to 100, `notices.ttl` 48 to 168 hours.
+The smallest and largest value of each number is in `numbers()` in `pkg/settings.go`; the error at start names both. For example: `notices.repeat_after` 1 minute to 24 hours, `notices.per_day` 1 to 100, `notices.ttl` 48 to 168 hours.
 
 ## Warnings at start
 

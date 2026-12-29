@@ -14,7 +14,7 @@ The login was attacked on paper from every position: nothing, only the email, th
 | Attack | Answer |
 |---|---|
 | Guess a password | 10 tries, then blocks; counted before the check, over all servers |
-| Try one password on many accounts | limits per IP; reported when many accounts fail. A large botnet is slowed, not stopped |
+| Try one password on many accounts | limits per IP; every wrong try is an event for your monitoring. A large botnet is slowed, not stopped |
 | Guess a code | 5 tries per code, and blocks per address after 10 wrong ones, no matter how many codes; bound to the login that asked |
 | Find out who has an account | same answers, work and waiting times; details only after a correct first step |
 | Skip a step, or change their order | the server computes what is next; the client can't send it |

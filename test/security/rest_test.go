@@ -312,7 +312,7 @@ func TestSwappedValues(t *testing.T) {
 	for name, sql := range map[string]string{
 		"keys of two purposes swapped": `UPDATE shinkai_keys k SET wrapped = (SELECT wrapped FROM shinkai_keys WHERE purpose = CASE k.purpose WHEN 'otp' THEN 'lookup' WHEN 'lookup' THEN 'otp' ELSE 'encrypt' END)`,
 		"purpose changed":              `UPDATE shinkai_keys SET purpose = CASE purpose WHEN 'otp' THEN 'lookup' WHEN 'lookup' THEN 'otp' ELSE purpose END`,
-		"a key deleted":                `DELETE FROM shinkai_keys WHERE purpose = 'lookup'`,
+		"a key deleted":                `ALTER TABLE shinkai_keys DISABLE TRIGGER USER; DELETE FROM shinkai_keys WHERE purpose = 'lookup'`,
 		"a byte changed":               `UPDATE shinkai_keys SET wrapped = overlay(wrapped placing 'AAAA' from 30 for 4) WHERE purpose = 'otp'`,
 	} {
 		s.exec(`DROP TABLE IF EXISTS k`)

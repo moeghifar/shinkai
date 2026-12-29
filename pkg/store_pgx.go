@@ -257,6 +257,7 @@ WHERE account_id = $1 AND last_login_at > clock_timestamp() - interval '90 days'
 
 func (s *pgxStore) EndSessions(ctx context.Context, id uuid.UUID) error {
 	return s.must(ctx, `
+WITH s AS (DELETE FROM shinkai_sessions WHERE account_id = $1)
 UPDATE shinkai_accounts SET session_version = session_version + 1, login_version = login_version + 1,
     updated_at = clock_timestamp()
 WHERE id = $1`, id)
@@ -271,10 +272,10 @@ const blockSQL = `CASE WHEN n % $3::int <> 0 THEN NULL
 
 // Far beyond every list of delays the number goes one round back, so it can't overflow and keeps blocking.
 const countSQL = `
-INSERT INTO shinkai_attempts AS t (kind, lookup_hash, tries, banned_until, updated_at, reset_after)
-SELECT $1, $2, n, ` + blockSQL + `, c, $6::interval FROM (SELECT clock_timestamp() AS c, 1 AS n) x
-ON CONFLICT (kind, lookup_hash) DO UPDATE SET (tries, banned_until, updated_at, reset_after) = (
-    SELECT n, ` + blockSQL + `, c, $6::interval
+INSERT INTO shinkai_attempts AS t (kind, lookup_hash, tries, banned_until, updated_at, reset_at)
+SELECT $1, $2, n, ` + blockSQL + `, c, c + $6::interval FROM (SELECT clock_timestamp() AS c, 1 AS n) x
+ON CONFLICT (kind, lookup_hash) DO UPDATE SET (tries, banned_until, updated_at, reset_at) = (
+    SELECT n, ` + blockSQL + `, c, c + $6::interval
     FROM (SELECT clock_timestamp() AS c, CASE
         WHEN t.updated_at < clock_timestamp() - $6::interval THEN 1
         WHEN t.tries >= 2000000000 THEN t.tries - $3::int + 1
@@ -314,7 +315,8 @@ FROM shinkai_attempts WHERE kind = $1 AND lookup_hash = $2`, kind, hash).Scan(&c
 func (s *pgxStore) TakeBack(ctx context.Context, kind string, hash []byte, n int) error {
 	return s.exec(ctx, `
 UPDATE shinkai_attempts
-SET tries = tries - 1, banned_until = CASE WHEN tries = $3 THEN NULL ELSE banned_until END
+SET tries = tries - 1, banned_until = CASE WHEN tries = $3 THEN NULL ELSE banned_until END,
+    reset_at = CASE WHEN tries = 1 THEN clock_timestamp() ELSE reset_at END
 WHERE kind = $1 AND lookup_hash = $2 AND tries > 0`, kind, hash, n)
 }
 
@@ -709,7 +711,7 @@ UPDATE shinkai_accounts SET login_version = login_version + 1, updated_at = cloc
 }
 
 // Rows in use are skipped and wait for the next hour.
-// ponytail: the settings aren't known here, so counts and sessions stay 365 days; reset_after and max_age must not be longer.
+// Every statement must use an index: these tables grow with the number of people. Sessions: max_age is at most 30 days.
 var purgeSQL = []string{`
 WITH q AS (SELECT ticket_hash FROM shinkai_logins WHERE expires_at <= now() LIMIT 1000 FOR UPDATE SKIP LOCKED)
 DELETE FROM shinkai_logins t USING q WHERE t.ticket_hash = q.ticket_hash`, `
@@ -728,14 +730,11 @@ WITH q AS (
 DELETE FROM shinkai_notices t USING q WHERE t.lookup_hash = q.lookup_hash AND t.name = q.name`, `
 WITH q AS (
     SELECT kind, lookup_hash FROM shinkai_attempts
-    WHERE (banned_until IS NULL OR banned_until <= now()) AND (tries = 0 OR updated_at < now() - reset_after)
+    WHERE reset_at <= now() AND banned_until IS DISTINCT FROM 'infinity' AND (banned_until IS NULL OR banned_until <= now())
     LIMIT 1000 FOR UPDATE SKIP LOCKED)
 DELETE FROM shinkai_attempts t USING q WHERE t.kind = q.kind AND t.lookup_hash = q.lookup_hash`, `
 WITH q AS (
-    SELECT s.id FROM shinkai_sessions s JOIN shinkai_accounts a ON a.id = s.account_id
-    WHERE (s.access_hash IS NULL AND s.refresh_hash IS NULL) OR s.session_version < a.session_version
-        OR (s.created_at < now() - interval '365 days' AND s.expires_at <= now())
-    LIMIT 1000 FOR UPDATE OF s SKIP LOCKED)
+    SELECT id FROM shinkai_sessions WHERE created_at < now() - interval '31 days' LIMIT 1000 FOR UPDATE SKIP LOCKED)
 DELETE FROM shinkai_sessions t USING q WHERE t.id = q.id`, `
 DELETE FROM shinkai_logins WHERE account_id IN (
     SELECT id FROM shinkai_accounts WHERE status = 'closing' AND status_until <= now())`, ` -- before the accounts: a step locks its login first

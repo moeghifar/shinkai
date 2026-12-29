@@ -7,7 +7,7 @@ info:
 
     Programs decide with `code`. `title` is text for people. New codes and fields may appear later.
 
-    Paths are those of `sk.Mount(api.Group("/v1"))`. Refresh and logout are an outline: settled when they are built, right after the login.
+    Paths are those of `sk.Mount(api.Group("/v1"))`. Refresh, logout, OIDC, passkey and device lock are not built yet; refresh and logout are only an outline.
 servers:
 - url: /v1
 tags:

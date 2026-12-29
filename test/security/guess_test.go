@@ -180,7 +180,7 @@ func TestFirstTryOfACodeSurvivesTheBlock(t *testing.T) {
 	a := owner.email("ana@example.com")
 	code := s.mail.code(t, "ana@example.com", 1)
 	s.exec(`UPDATE shinkai_attempts SET tries = 10, banned_until = now() + interval '1 day'`)
-	s.exec(`INSERT INTO shinkai_attempts (kind, lookup_hash, tries, banned_until) SELECT 'email_otp', lookup_hash, 10, now() + interval '1 day' FROM shinkai_otp
+	s.exec(`INSERT INTO shinkai_attempts (kind, lookup_hash, tries, banned_until, reset_at) SELECT 'email_otp', lookup_hash, 10, now() + interval '1 day', now() + interval '7 days' FROM shinkai_otp
 		ON CONFLICT DO NOTHING`)
 	all := parallel(40, func(int) answer {
 		x := *owner
@@ -197,7 +197,7 @@ func TestFirstTryOfACodeSurvivesTheBlock(t *testing.T) {
 	b := s.client()
 	a = b.email("ana@example.com")
 	code = s.mail.code(t, "ana@example.com", 2)
-	s.exec(`INSERT INTO shinkai_attempts (kind, lookup_hash, tries, banned_until) SELECT 'email_otp', lookup_hash, 10, now() + interval '1 day' FROM shinkai_otp
+	s.exec(`INSERT INTO shinkai_attempts (kind, lookup_hash, tries, banned_until, reset_at) SELECT 'email_otp', lookup_hash, 10, now() + interval '1 day', now() + interval '7 days' FROM shinkai_otp
 		ON CONFLICT (kind, lookup_hash) DO UPDATE SET tries = 10, banned_until = excluded.banned_until`)
 	want(t, "first try wrong", b.call("step", a.ticket(), "email_otp", "code", notCode(code)), 401, "LOGIN-CODE-INVALID")
 	want(t, "second try right, blocked", b.call("step", a.ticket(), "email_otp", "code", code), 429, "LOGIN-RATE-LIMITED")
