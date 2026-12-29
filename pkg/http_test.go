@@ -171,6 +171,9 @@ func TestHTTPRequestRules(t *testing.T) {
 		s := firstStep("mobile")
 		return s + strings.Repeat(" ", n-len(s))
 	}
+	// A ticket that can't exist: LOGIN-EXPIRED comes from the login itself, so the request passed all outer rules.
+	const step, send, ticketPassed = `{"ticket":"x","method":"pin","pin":"1"}`, `{"ticket":"x","method":"email_otp"}`, CodeExpired
+	padStep := func(n int) string { return step + strings.Repeat(" ", n-len(step)) }
 	tests := []struct {
 		name, path, body, want string
 		headers                []string
@@ -193,12 +196,12 @@ func TestHTTPRequestRules(t *testing.T) {
 		{"8 KiB+1", "/login", pad(maxBody + 1), CodeValidation, []string{ctJSON}},
 		{"challenge 8 KiB+1", "/challenge", pad(maxBody + 1), CodeValidation, []string{ctJSON}},
 		{"setup 8 KiB+1", "/setup", pad(maxBody + 1), CodeValidation, []string{ctJSON}},
-		{"step 16 KiB", "/step", pad(maxStepBody), passed, []string{ctJSON}},
-		{"step 16 KiB+1", "/step", pad(maxStepBody + 1), CodeValidation, []string{ctJSON}},
-		{"signature twice", "/step", "{}", CodeValidation, []string{ctJSON, "Device-Signature: a", "device-signature: a"}},
-		{"signature twice, one empty", "/step", "{}", CodeValidation, []string{ctJSON, "Device-Signature: a", "Device-Signature:"}},
-		{"challenge", "/challenge", "{}", passed, []string{ctJSON, "Device-Signature: a"}},
-		{"setup", "/setup", "{}", passed, []string{ctJSON, "Device-Signature: a"}},
+		{"step 16 KiB", "/step", padStep(maxStepBody), ticketPassed, []string{ctJSON}},
+		{"step 16 KiB+1", "/step", padStep(maxStepBody + 1), CodeValidation, []string{ctJSON}},
+		{"signature twice", "/step", step, CodeValidation, []string{ctJSON, "Device-Signature: a", "device-signature: a"}},
+		{"signature twice, one empty", "/step", step, CodeValidation, []string{ctJSON, "Device-Signature: a", "Device-Signature:"}},
+		{"challenge", "/challenge", send, ticketPassed, []string{ctJSON, "Device-Signature: a"}},
+		{"setup", "/setup", send, ticketPassed, []string{ctJSON, "Device-Signature: a"}},
 
 		{"web", "/login", firstStep("web"), passed, []string{ctJSON, webOrigin, "Sec-Fetch-Site: same-origin"}},
 		{"web without origin", "/login", firstStep("web"), CodeOriginForbidden, []string{ctJSON}},
@@ -206,8 +209,8 @@ func TestHTTPRequestRules(t *testing.T) {
 		{"mobile with fetch site", "/login", firstStep("mobile"), CodeOriginForbidden, []string{ctJSON, "Sec-Fetch-Site: none"}},
 		{"empty origin", "/login", firstStep("mobile"), CodeOriginForbidden, []string{ctJSON, "Origin:"}},
 		{"origin twice", "/login", firstStep("web"), CodeOriginForbidden, []string{ctJSON, webOrigin, webOrigin}},
-		{"ticket from another website", "/step", "{}", CodeOriginForbidden, []string{ctJSON, "Origin: http://evil.test"}},
-		{"ticket from a hidden page", "/step", "{}", CodeOriginForbidden, []string{ctJSON, "Sec-Fetch-Site: cross-site"}},
+		{"ticket from another website", "/step", step, CodeOriginForbidden, []string{ctJSON, "Origin: http://evil.test"}},
+		{"ticket from a hidden page", "/step", step, CodeOriginForbidden, []string{ctJSON, "Sec-Fetch-Site: cross-site"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,7 +218,7 @@ func TestHTTPRequestRules(t *testing.T) {
 			if got := a.code(t); got != tt.want {
 				t.Fatalf("got %s, want %s", got, tt.want)
 			}
-			if tt.want != passed {
+			if tt.want != passed && tt.want != ticketPassed {
 				e := f.lastEvent()
 				if e.Result != tt.want || e.IP != "127.0.0.1" || e.Reason == "" || e.Action == "" {
 					t.Errorf("event %+v", e)
