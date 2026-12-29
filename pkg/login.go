@@ -531,7 +531,7 @@ func (l *Login) Setup(ctx context.Context, c TicketCall) (*SetupResult, error) {
 		}
 		secret, params, text, url := newTOTP(s.set.Methods.Authenticator, s.set.ServiceName)
 		f := Factor{ID: uuid.Must(uuid.NewV7()), AccountID: t.acc.ID, Kind: "totp", Status: "pending"}
-		sealed, key, err := s.keys.seal("shinkai_factors", "secret", f.ID.String(), secret)
+		sealed, key, err := s.keys.seal("shinkai_factors", "secret", factorOwner(&f), secret)
 		if err != nil {
 			return nil, err
 		}

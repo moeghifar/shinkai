@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -36,9 +38,9 @@ func serveCommand(conf config.Config) climd.Command {
 			api := newAPI(conf, set.TrustedOrigins, watch(ctx, pool.Ping, 2*time.Second))
 			sk.Mount(api.Group("/v1"))
 
-			slog.InfoContext(ctx, "listening", "port", conf.App.Port, "tls", conf.App.TLSCert != "")
+			slog.InfoContext(ctx, "listening", "host", conf.App.Host, "port", conf.App.Port, "tls", conf.App.TLSCert != "")
 			err = runBoth(ctx, sk.Run, func(ctx context.Context) error {
-				return api.Run(ctx, fmt.Sprintf(":%d", conf.App.Port))
+				return api.Run(ctx, net.JoinHostPort(conf.App.Host, strconv.Itoa(conf.App.Port)))
 			})
 			if err != nil {
 				return err // the process ends; closing the pool could wait for a stuck query

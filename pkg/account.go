@@ -93,8 +93,8 @@ func (s *Shinkai) newAccount(ctx context.Context, id uuid.UUID, values map[strin
 		} else if err != nil { // a form we can't read
 			return n, fail(CodeAccountInvalid, err)
 		}
-		if time.Since(start) > s.set.Login.MinAnswerTime.D() {
-			s.log.WarnContext(ctx, "shinkai: this imported password form takes longer than login.min_answer_time, so answer times can show that the address has an account")
+		if time.Since(start) > s.set.Login.MinAnswerTime.D()/3 { // several at once wait for each other
+			s.log.WarnContext(ctx, "shinkai: this imported password form is slow for this login.min_answer_time: until the first login, answer times can show that the address has an account")
 		}
 	}
 	for k, v := range doc {
@@ -134,7 +134,7 @@ func (a *Accounts) unlock(ctx context.Context, tx Store, id uuid.UUID, methods [
 	if err != nil {
 		return err
 	}
-	if err := s.clear(ctx, tx, acc, nil, methods); err != nil {
+	if err := s.clear(ctx, tx, acc, nil, methods, true); err != nil {
 		return err
 	}
 	devices, err := tx.Devices(ctx, id)
@@ -143,7 +143,7 @@ func (a *Accounts) unlock(ctx context.Context, tx Store, id uuid.UUID, methods [
 	}
 	acc.KnownDevice = true
 	for _, d := range devices {
-		if err := s.clear(ctx, tx, acc, d, methods); err != nil {
+		if err := s.clear(ctx, tx, acc, d, methods, true); err != nil {
 			return err
 		}
 	}

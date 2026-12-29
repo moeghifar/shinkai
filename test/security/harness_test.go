@@ -80,26 +80,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// build makes the real binary. The only difference: it listens on 127.0.0.1, because the service has no setting for that.
 func build(dir string) error {
-	serve, err := filepath.Abs("../../cmd/serve.go")
-	if err != nil {
-		return err
-	}
-	src, err := os.ReadFile(serve)
-	if err != nil {
-		return err
-	}
-	const all, local = `fmt.Sprintf(":%d"`, `fmt.Sprintf("127.0.0.1:%d"`
-	if bytes.Count(src, []byte(all)) != 1 {
-		return fmt.Errorf("cmd/serve.go: the listen address was not found")
-	}
-	patched, overlay := filepath.Join(dir, "serve.go"), filepath.Join(dir, "overlay.json")
-	os.WriteFile(patched, bytes.Replace(src, []byte(all), []byte(local), 1), 0o600)
-	b, _ := json.Marshal(map[string]any{"Replace": map[string]string{serve: patched}})
-	os.WriteFile(overlay, b, 0o600)
 	service = filepath.Join(dir, "shinkai")
-	args := []string{"build", "-overlay", overlay, "-o", service}
+	args := []string{"build", "-o", service}
 	if os.Getenv("SHINKAI_SECURITY_RACE") != "" { // the service itself with the race detector
 		args = append(args, "-race")
 	}
@@ -275,7 +258,7 @@ func (s *svc) start(env ...string) {
 	port := freePort(s.t)
 	s.base = "http://127.0.0.1:" + port
 	s.cmd = exec.Command(service, "serve")
-	s.cmd.Env, s.cmd.Dir = append(append(s.env[:len(s.env):len(s.env)], "APP_PORT="+port), env...), filepath.Dir(s.file)
+	s.cmd.Env, s.cmd.Dir = append(append(s.env[:len(s.env):len(s.env)], "APP_HOST=127.0.0.1", "APP_PORT="+port), env...), filepath.Dir(s.file)
 	s.cmd.Stdout, s.cmd.Stderr = s.log, s.log
 	if err := s.cmd.Start(); err != nil {
 		s.t.Fatal(err)

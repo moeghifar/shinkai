@@ -68,7 +68,8 @@ func blocked(code string, n Counted) error {
 }
 
 // clear ends the counts of these methods on the side the person used: this known device, or all unknown devices.
-func (s *Shinkai) clear(ctx context.Context, tx Store, a *Account, dev []byte, methods []string) error {
+// Counts of an address stay unless all is true: a stranger who is guessing would see that somebody logged in.
+func (s *Shinkai) clear(ctx context.Context, tx Store, a *Account, dev []byte, methods []string, all bool) error {
 	var kinds []string
 	for _, m := range methods {
 		if a.KnownDevice {
@@ -79,8 +80,10 @@ func (s *Shinkai) clear(ctx context.Context, tx Store, a *Account, dev []byte, m
 	hashes := [][]byte{s.keys.hash("device", a.ID[:], dev)}
 	if !a.KnownDevice {
 		hashes = [][]byte{s.keys.hash("account", a.ID[:])}
-		for _, h := range a.Verified {
-			hashes = append(hashes, h)
+		if all {
+			for _, h := range a.Verified {
+				hashes = append(hashes, h)
+			}
 		}
 	}
 	if err := tx.ClearCounts(ctx, kinds, hashes); err != nil || a.KnownDevice {

@@ -101,6 +101,7 @@ go run . serve
 | `SHINKAI_MASTER_KEY` | needed | 32 random bytes as base64 or hex. **If you lose it, all logins are lost** |
 | `SHINKAI_PREVIOUS_MASTER_KEY` | | the old key, only while you change it |
 | `SHINKAI_CONFIG` | | path of the JSON file. Without it: email and password |
+| `APP_HOST` | every address | `127.0.0.1` if a proxy on the same machine is in front |
 | `APP_PORT` | `8080` | |
 | `APP_ENV` | `local` | a name for the log |
 | `LOG_LEVEL`, `LOG_FORMAT` | from the JSON file | `debug`, `info`, `warn`, `error`; `json`, `text` |

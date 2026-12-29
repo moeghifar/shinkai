@@ -22,6 +22,7 @@ type Config struct {
 
 	App struct {
 		Env     string `env:"APP_ENV" default:"local"`
+		Host    string `env:"APP_HOST"` // empty: every address of this machine
 		Port    int    `env:"APP_PORT" default:"8080"`
 		TLSCert string `env:"SHINKAI_TLS_CERT"` // files; empty: a proxy in front does TLS
 		TLSKey  string `env:"SHINKAI_TLS_KEY"`

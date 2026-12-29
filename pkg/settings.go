@@ -677,7 +677,7 @@ func (s *Settings) check() (warnings []string, err error) {
 		if a, e := netip.ParseAddr(p); e == nil && a.Zone() == "" {
 			n, err = netip.PrefixFrom(a, a.BitLen()), nil
 		}
-		if err != nil || n.Bits() == 0 || n.Addr().Is4In6() { // /0 would believe everybody
+		if err != nil || n.Bits() < 7 || n.Addr().Is4In6() { // two halves would believe everybody
 			c.bad(fmt.Sprintf("trusted_proxies[%d]", i), "must be an IP or a network such as 10.0.0.0/8")
 		}
 	}

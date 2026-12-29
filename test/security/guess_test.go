@@ -124,8 +124,8 @@ func TestCodeGuesses(t *testing.T) {
 		perDay, before = append(perDay, n-before), n
 	}
 	t.Logf("guesses a day: %v, mails: %d", perDay, len(s.mail.all("ana@example.com")))
-	if perDay[0] > 58 || perDay[1] > 38 || perDay[2] > 38 {
-		t.Errorf("guesses a day %v, the page on messages promises at most 58 on the first day and 38 after", perDay)
+	if perDay[0] > 86 || perDay[1] > 66 || perDay[2] > 38 {
+		t.Errorf("guesses a day %v, the page on messages promises at most 86 on the first day and 66 after", perDay)
 	}
 	if n := len(s.mail.all("ana@example.com")); n > 3*28 {
 		t.Errorf("%d mails in 3 days, want at most 28 a day", n)

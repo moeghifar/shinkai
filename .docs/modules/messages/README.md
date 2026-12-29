@@ -39,7 +39,7 @@ To check, the server calculates the code again and compares. The worker calculat
 
 - A code is dead after one correct use, after `tries_per_code` wrong tries, after `ttl`, and when the same login asks for a new one. `ttl` starts with the request, also while the message waits.
 - Every try is counted before it is compared, for the code and for the address ([Limits](../../architecture/security.md#limits)). A try in a login without a living code is refused and counts nothing.
-- **The first try of each code is never refused by a block of the address.** Otherwise a stranger could use up the tries and kill the code you just received. The price: at most 58 guesses on one address on the first day and 38 on each day after, instead of 30 and 10, each with a chance of 1 in 1,000,000.
+- **The first try of each code is never refused by a block of the address.** Otherwise a stranger could use up the tries and kill the code you just received. The price: at most 58 guesses on one address on the first day and 38 on each day after, instead of 30 and 10, each with a chance of 1 in 1,000,000. Someone who also knows the password has a second sending place: at most 86 and 66.
 
 ### How flooding is stopped
 

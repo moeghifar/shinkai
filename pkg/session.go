@@ -48,7 +48,7 @@ func (s *Shinkai) newSession(ctx context.Context, ev *Event, tx Store, a *Accoun
 	if err := tx.TouchDevice(ctx, a.ID, dev); err != nil {
 		return nil, err
 	}
-	return out, s.clear(ctx, tx, a, dev, done)
+	return out, s.clear(ctx, tx, a, dev, done, false)
 }
 
 // refreshNonce is what the device signs at the next refresh. A page can't read its refresh cookie, so it gets this.

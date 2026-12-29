@@ -271,10 +271,10 @@ const blockSQL = `CASE WHEN n % $3::int <> 0 THEN NULL
 
 // Far beyond every list of delays the number goes one round back, so it can't overflow and keeps blocking.
 const countSQL = `
-INSERT INTO shinkai_attempts AS t (kind, lookup_hash, tries, banned_until, updated_at)
-SELECT $1, $2, n, ` + blockSQL + `, c FROM (SELECT clock_timestamp() AS c, 1 AS n) x
-ON CONFLICT (kind, lookup_hash) DO UPDATE SET (tries, banned_until, updated_at) = (
-    SELECT n, ` + blockSQL + `, c
+INSERT INTO shinkai_attempts AS t (kind, lookup_hash, tries, banned_until, updated_at, reset_after)
+SELECT $1, $2, n, ` + blockSQL + `, c, $6::interval FROM (SELECT clock_timestamp() AS c, 1 AS n) x
+ON CONFLICT (kind, lookup_hash) DO UPDATE SET (tries, banned_until, updated_at, reset_after) = (
+    SELECT n, ` + blockSQL + `, c, $6::interval
     FROM (SELECT clock_timestamp() AS c, CASE
         WHEN t.updated_at < clock_timestamp() - $6::interval THEN 1
         WHEN t.tries >= 2000000000 THEN t.tries - $3::int + 1
@@ -728,7 +728,7 @@ WITH q AS (
 DELETE FROM shinkai_notices t USING q WHERE t.lookup_hash = q.lookup_hash AND t.name = q.name`, `
 WITH q AS (
     SELECT kind, lookup_hash FROM shinkai_attempts
-    WHERE (banned_until IS NULL OR banned_until <= now()) AND (tries = 0 OR updated_at < now() - interval '365 days')
+    WHERE (banned_until IS NULL OR banned_until <= now()) AND (tries = 0 OR updated_at < now() - reset_after)
     LIMIT 1000 FOR UPDATE SKIP LOCKED)
 DELETE FROM shinkai_attempts t USING q WHERE t.kind = q.kind AND t.lookup_hash = q.lookup_hash`, `
 WITH q AS (

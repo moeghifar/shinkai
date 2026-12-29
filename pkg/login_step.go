@@ -215,11 +215,14 @@ func (l *Login) second(ctx context.Context, ev *Event, t *ticket, check func() (
 	return nil, fail(CodeMFAInvalid, nil)
 }
 
+// factorOwner binds a secret to its row and its account.
+func factorOwner(f *Factor) string { return f.AccountID.String() + "/" + f.ID.String() }
+
 func (s *Shinkai) totp(f *Factor, code string) (int64, bool, error) {
 	if f.Secret == nil {
 		return 0, false, errors.New("authenticator without secret")
 	}
-	secret, err := s.keys.open("shinkai_factors", "secret", f.ID.String(), *f.Secret)
+	secret, err := s.keys.open("shinkai_factors", "secret", factorOwner(f), *f.Secret)
 	if err != nil {
 		return 0, false, err
 	}
@@ -385,6 +388,11 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 			}
 			done = append(done, p.method)
 		}
+		if try != nil { // only this try; clear decides about the others
+			if err := tx.TakeBack(ctx, try.kind, try.hash, try.n); err != nil {
+				return err
+			}
+		}
 		now := &LoginRow{FirstMethod: row.FirstMethod, Done: done}
 		act, methods := s.needs(now, a)
 		switch act {
@@ -419,11 +427,6 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 			return err
 		} else if !ok {
 			return fail(CodeExpired, nil)
-		}
-		if try != nil { // only this try: the login isn't finished, so the count stays
-			if err := tx.TakeBack(ctx, try.kind, try.hash, try.n); err != nil {
-				return err
-			}
 		}
 		left := seconds(ttl)
 		if len(res.codes) > 0 {

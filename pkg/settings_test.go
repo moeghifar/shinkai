@@ -363,6 +363,7 @@ func TestRefused(t *testing.T) {
 		{"trusted_proxies", `["10.0.0.0/8","::1","2001:db8::/32"]`, ""},
 		{"trusted_proxies", `["10.0.0.1","proxy"]`, "trusted_proxies[1]"},
 		{"trusted_proxies", `["::ffff:10.0.0.0/104"]`, "trusted_proxies[0]"},
+		{"trusted_proxies", `["0.0.0.0/1","128.0.0.0/1"]`, "trusted_proxies[0]"},
 		{"trusted_proxies", `["0.0.0.0/0"]`, "trusted_proxies[0]"},
 		{"log.level", `"loud"`, "log.level"},
 		{"log.format", `"xml"`, "log.format"},

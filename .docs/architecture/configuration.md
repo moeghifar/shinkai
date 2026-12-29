@@ -267,6 +267,7 @@ It shows every block. The values are examples, not all of them defaults.
 
 ### Identity
 
+- `rate_limit.refresh_per_ip` and `session.retry_window` do nothing until refresh is built. Taking an algorithm out of `mfa_authenticator.algorithms` doesn't stop authenticators that already use it.
 - `identity.identifiers` lists the login fields in order. The first field that a typed value fits is used. `type` says how it is cleaned: `email`, `phone`, `username` or `text`.
 - Default: email only, required.
 - The schema needs `additionalProperties: false`, and every `pattern` must be written as `^…$`. Otherwise JSON Schema also accepts longer text that only contains a match.
@@ -314,4 +315,4 @@ Allowed, but weaker:
 - one option with `mfa: "required"` while another way in has neither that nor a passkey or device lock
 - MFA without passkey or device lock
 - a needed notice is switched off, `help` is empty, or notices can happen but no mail is set up
-- `min_answer_time` is shorter than checking the slowest stored password form
+- `min_answer_time` is shorter than checking a password in your current form. For imported forms, the warning comes when you import: from a third of `min_answer_time`, because several requests at once wait for each other

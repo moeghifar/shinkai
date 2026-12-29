@@ -1179,11 +1179,11 @@ func TestStorePurge(t *testing.T) {
 		e.ok(err)
 		e.sql(`UPDATE shinkai_attempts SET `+change+` WHERE kind = $1`, kind)
 	}
-	count("old", rnd(), `updated_at = now() - interval '366 days'`)
+	count("old", rnd(), `updated_at = now() - interval '61 minutes'`)
 	count("zero", rnd(), `tries = 0`)
 	count("leaving", mail, `tries = 1`)
 	count("shared", shared, `tries = 1`)
-	count("young", rnd(), `updated_at = now() - interval '300 days'`)
+	count("young", rnd(), `updated_at = now() - interval '59 minutes'`)
 	count("banned", rnd(), `updated_at = now() - interval '400 days', banned_until = now() + interval '1 hour'`)
 	count("forever", rnd(), `updated_at = now() - interval '400 days', banned_until = 'infinity', tries = 0`)
 

@@ -169,8 +169,7 @@ func (b *bench) all() (err error) {
 
 // ---- server
 
-// build makes the real binary. One thing differs from the product: it listens on 127.0.0.1 only, because the service
-// has no setting for that. The overlay leaves the source alone.
+// build makes the real binary.
 func (b *bench) build() error {
 	if *bin != "" {
 		p, err := filepath.Abs(*bin)
@@ -182,22 +181,8 @@ func (b *bench) build() error {
 		return fmt.Errorf("go list: %w", err)
 	}
 	dir := strings.TrimSpace(string(root))
-	file := filepath.Join(dir, "cmd", "serve.go")
-	src, err := os.ReadFile(file)
-	if err != nil {
-		return err
-	}
-	local := bytes.Replace(src, []byte(`Sprintf(":%d"`), []byte(`Sprintf("127.0.0.1:%d"`), 1)
-	if bytes.Equal(src, local) {
-		return errors.New("cmd/serve.go listens in a new way: change build() in this file")
-	}
-	changed, overlay := filepath.Join(b.dir, "serve.go"), filepath.Join(b.dir, "overlay.json")
-	j, _ := json.Marshal(map[string]any{"Replace": map[string]string{file: changed}})
-	if err := errors.Join(os.WriteFile(changed, local, 0o600), os.WriteFile(overlay, j, 0o600)); err != nil {
-		return err
-	}
 	*bin = filepath.Join(b.dir, "shinkai")
-	c := exec.CommandContext(b.ctx, "go", "build", "-trimpath", "-overlay", overlay, "-o", *bin, ".")
+	c := exec.CommandContext(b.ctx, "go", "build", "-trimpath", "-o", *bin, ".")
 	c.Dir, c.Stderr = dir, os.Stderr
 	return c.Run()
 }
@@ -262,7 +247,7 @@ func (b *bench) start(o options) error {
 	_, port, _ := net.SplitHostPort(addr)
 	c := exec.Command(*bin, "serve")
 	c.Dir = b.dir // no .env here
-	c.Env = []string{"APP_PORT=" + port, "SHINKAI_CONFIG=" + conf, "SHINKAI_MASTER_KEY=" + b.key, "SSL_CERT_FILE=" + filepath.Join(b.dir, "ca.pem"),
+	c.Env = []string{"APP_HOST=127.0.0.1", "APP_PORT=" + port, "SHINKAI_CONFIG=" + conf, "SHINKAI_MASTER_KEY=" + b.key, "SSL_CERT_FILE=" + filepath.Join(b.dir, "ca.pem"),
 		"DB_DSN=" + withParam(withParam(cmp.Or(o.dsn, *dsn), "search_path", schema), "application_name", serverApp),
 		"DB_MAX_POOL=" + strconv.Itoa(cmp.Or(o.pool, 10)), "LOG_LEVEL=" + cmp.Or(o.log, "info")}
 	c.Stderr = os.Stderr // the log goes to stdout, which is /dev/null here: made, but not stored

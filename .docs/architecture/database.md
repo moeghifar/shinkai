@@ -83,7 +83,8 @@ erDiagram
 |---|---|
 | running logins, with the pending methods they started | after they expire |
 | rows for codes and notices | 1 day after their last use |
-| counts, ended sessions | later, when they no longer matter |
-| accounts in `closing` | on their date, together with the counts of their addresses. Counts of the account itself hold no personal data and go after a year |
+| counts of wrong tries | after `reset_after` without a try, never during a block |
+| ended sessions | after they end |
+| accounts in `closing` | on their date, together with the counts of their addresses. Counts of the account itself hold no personal data and go after `reset_after` |
 
 Expired rows never work, even if nobody cleans up.

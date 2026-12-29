@@ -87,6 +87,7 @@ CREATE TABLE shinkai_attempts (
     tries        integer     NOT NULL,            -- wrong tries in a row
     banned_until timestamptz,                     -- next try allowed then; 'infinity' = until unlocked
     updated_at   timestamptz NOT NULL DEFAULT now(),
+    reset_after  interval    NOT NULL DEFAULT '365 days', -- without a try for this long, the row means nothing
     PRIMARY KEY (kind, lookup_hash)
 );
 
