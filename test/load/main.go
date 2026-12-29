@@ -114,9 +114,13 @@ type bench struct {
 	rows    []*Result
 	failed  []string
 	silent  bool
+	tables  string // more Markdown, for the end of the report
 }
 
 func (b *bench) all() (err error) {
+	if *analyse != "" {
+		return analyseFile(os.Stdout, *analyse)
+	}
 	if *dsn == "" {
 		return errors.New("-dsn is missing")
 	}
@@ -149,8 +153,9 @@ func (b *bench) all() (err error) {
 		{"client", b.client}, {"startup", b.startup}, {"trips", b.trips}, {"session", b.session}, {"open", b.open},
 		{"options", b.options}, {"pool", b.poolSizes}, {"login", b.login}, {"pin", b.pin}, {"mail", b.mail},
 		{"mixed", b.mixed}, {"flood", b.flood}, {"ips", b.manyIPs}, {"soak", b.soak},
+		{"share", b.share}, {"sweep", b.sweep},
 	} {
-		if !want.MatchString(s.name) || s.name == "soak" && *soak == 0 {
+		if !want.MatchString(s.name) || s.name == "soak" && *soak == 0 || *only == "" && (s.name == "share" || s.name == "sweep") {
 			continue
 		}
 		fmt.Printf("\n== %s (after %s)\n", s.name, time.Since(b.started).Round(time.Second))
@@ -202,12 +207,18 @@ type options struct {
 	pool     int
 	log      string
 	dsn      string
+	old      bool   // the binary of -old, which knows no cache setting
+	ttl      string // session_ttl instead of -ttl
+	max      int    // session_max instead of -max
 }
 
 func (o options) config(smtpPort int) []byte {
 	limits := `"rate_limit": {"login_per_ip":"100000/1s","login_failures_per_ip":"100000/1s","login_per_ip_and_identifier":"100000/1s","codes_per_ip":"100000/1s"},`
 	if o.limits {
 		limits = ""
+	}
+	if ttl := cmp.Or(o.ttl, *cacheTTL); ttl != "" && !o.old { // no block without -ttl: binaries before the cache refuse it
+		limits += fmt.Sprintf(` "cache": {"session_ttl": %q, "session_max": %d},`, ttl, cmp.Or(o.max, *cacheMax))
 	}
 	return fmt.Appendf(nil, `{
 "login": {"options": [{"steps": [%s]}, {"steps": ["email_otp"]}], "min_answer_time": %q},
@@ -245,7 +256,11 @@ func (b *bench) start(o options) error {
 	addr := l.Addr().String()
 	l.Close()
 	_, port, _ := net.SplitHostPort(addr)
-	c := exec.Command(*bin, "serve")
+	binary := *bin
+	if o.old {
+		binary = *old
+	}
+	c := exec.Command(binary, "serve")
 	c.Dir = b.dir // no .env here
 	c.Env = []string{"APP_HOST=127.0.0.1", "APP_PORT=" + port, "SHINKAI_CONFIG=" + conf, "SHINKAI_MASTER_KEY=" + b.key, "SSL_CERT_FILE=" + filepath.Join(b.dir, "ca.pem"),
 		"DB_DSN=" + withParam(withParam(cmp.Or(o.dsn, *dsn), "search_path", schema), "application_name", serverApp),
@@ -341,16 +356,18 @@ type usage struct {
 }
 
 func (b *bench) usage() (u usage) {
+	var pids []int
+	if b.srv != nil {
+		pids = b.backends() // slow, so first: the numbers then belong to one moment
+		u.server = cpuOf(b.srv.cmd.Process.Pid)
+		u.db = map[int]time.Duration{}
+	}
+	for _, p := range pids {
+		u.db[p] = cpuOf(p)
+	}
 	var r syscall.Rusage
 	syscall.Getrusage(syscall.RUSAGE_SELF, &r)
 	u.client = time.Duration(r.Utime.Nano() + r.Stime.Nano())
-	if b.srv != nil {
-		u.server = cpuOf(b.srv.cmd.Process.Pid)
-		u.db = map[int]time.Duration{}
-		for _, p := range b.backends() {
-			u.db[p] = cpuOf(p)
-		}
-	}
 	return u
 }
 
@@ -458,6 +475,7 @@ type Result struct {
 	DBCost     float64        `json:",omitempty"`
 	RSS        float64        `json:",omitempty"` // MiB
 	PeakRSS    float64        `json:",omitempty"` // MiB, since this server started
+	Queries    float64        `json:",omitempty"` // session statements at the database per request; only in share and sweep
 	Note       string         `json:",omitempty"`
 }
 
@@ -796,6 +814,27 @@ func (b *bench) warm() {
 	b.rows = b.rows[:len(b.rows)-1]
 }
 
+// stub answers every request with the same 300 bytes, at no cost.
+func stub(l net.Listener) {
+	answer := []byte("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 300\r\n\r\n" + strings.Repeat("x", 300))
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer c.Close()
+			buf := make([]byte, 4096)
+			for {
+				if _, err := c.Read(buf); err != nil {
+					return
+				}
+				c.Write(answer)
+			}
+		}()
+	}
+}
+
 // client measures this program against an answer that costs nothing, made by itself: the limit of the tool.
 func (b *bench) client() error {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -803,25 +842,7 @@ func (b *bench) client() error {
 		return err
 	}
 	defer l.Close()
-	answer := []byte("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 300\r\n\r\n" + strings.Repeat("x", 300))
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				buf := make([]byte, 4096)
-				for {
-					if _, err := c.Read(buf); err != nil {
-						return
-					}
-					c.Write(answer)
-				}
-			}()
-		}
-	}()
+	go stub(l)
 	for _, x := range []struct {
 		conns int
 		rate  float64
@@ -1319,10 +1340,7 @@ func (b *bench) trips() error {
 	defer l.Close()
 	var n atomic.Int64
 	go countTrips(l, net.JoinHostPort(pc.Host, strconv.Itoa(int(pc.Port))), &n)
-	host, port, _ := net.SplitHostPort(l.Addr().String())
-	through := fmt.Sprintf("host=%s port=%s user=%s password='%s' dbname=%s", host, port, pc.User,
-		strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(pc.Password), pc.Database)
-	if err := b.start(options{answer: "100ms", dsn: through, pool: 1}); err != nil {
+	if err := b.start(options{answer: "100ms", dsn: through(pc, l.Addr()), pool: 1}); err != nil {
 		return err
 	}
 	flow := func(name string, count int, fn func(c *conn) string) {
@@ -1350,6 +1368,13 @@ func (b *bench) trips() error {
 	p := b.loginLoad("", 1, 0)
 	flow("password login", 40, func(c *conn) string { return p.do(c, 0, p.prep(0)) })
 	return nil
+}
+
+// through is the same database at another address.
+func through(pc *pgx.ConnConfig, a net.Addr) string {
+	host, port, _ := net.SplitHostPort(a.String())
+	return fmt.Sprintf("host=%s port=%s user=%s password='%s' dbname=%s", host, port, pc.User,
+		strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(pc.Password), pc.Database)
 }
 
 func countTrips(l net.Listener, to string, n *atomic.Int64) {
@@ -1554,5 +1579,6 @@ func (b *bench) markdown() string {
 	if len(b.failed) > 0 {
 		fmt.Fprintf(&w, "\n**Failed checks**\n\n- %s\n", strings.Join(b.failed, "\n- "))
 	}
+	w.WriteString(b.tables)
 	return w.String()
 }
