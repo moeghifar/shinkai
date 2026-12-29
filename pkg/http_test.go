@@ -125,8 +125,10 @@ func rawHTTP(t *testing.T, addr, request, body string, headers ...string) httpAn
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	_, _ = io.WriteString(conn, rawRequest(request, body, headers...))
 	a := readAnswer(t, bufio.NewReader(conn))
-	if a.header.Get("Cache-Control") != "no-store" || a.header.Get("X-Content-Type-Options") != "nosniff" {
-		t.Errorf("%s: headers %v", request, a.header)
+	for name, want := range answerHeaders {
+		if got := a.header.Values(name); len(got) != 1 || got[0] != want {
+			t.Errorf("%s: header %s is %q", request, name, got)
+		}
 	}
 	return a
 }
@@ -617,8 +619,7 @@ func TestHTTPSession(t *testing.T) {
 		if !ok {
 			return c.SendString("nobody")
 		}
-		c.Set("Cache-Control", "no-store")
-		c.Set("X-Content-Type-Options", "nosniff")
+		protect(c) // the helper checks every answer; a real page sets its own headers
 		return c.SendString("page of " + info.AccountID.String())
 	}
 	app.Get("/session", f.s.sessionHandler(check))

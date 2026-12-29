@@ -196,8 +196,7 @@ func (s *Shinkai) requireSession(check sessionCheck, opts ...SessionOption) fibe
 			return err
 		})
 		if err != nil {
-			c.Set(fiber.HeaderCacheControl, "no-store")
-			c.Set(fiber.HeaderXContentTypeOptions, "nosniff")
+			protect(c)
 			return g.writeError(c, err, CodeSessionFailed)
 		}
 		c.Locals(sessionKey{}, info)

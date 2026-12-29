@@ -117,7 +117,8 @@ func (k *contract) answer(method, path string, web bool, status int, h http.Head
 		k.bad(at, "this status is not in the contract")
 		return
 	}
-	for name, want := range map[string]string{"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"} {
+	for name, want := range map[string]string{"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+		"Cross-Origin-Resource-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"} {
 		if got := h.Values(name); len(got) != 1 || got[0] != want {
 			k.bad(at, "header %s is %q", name, got)
 		}

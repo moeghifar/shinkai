@@ -54,10 +54,25 @@ func (s *Shinkai) guard() *httpGuard {
 }
 
 // handle wraps one call: safe headers, no crash, and the error answer. It works without xttp's error handler.
+// answerHeaders are on every answer of Shinkai, also when your app sets no security headers of its own.
+// The answers are JSON only: nothing may run, load, be framed, be kept or be read by another website.
+var answerHeaders = map[string]string{
+	fiber.HeaderCacheControl:          "no-store",
+	fiber.HeaderXContentTypeOptions:   "nosniff",
+	fiber.HeaderContentSecurityPolicy: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+	fiber.HeaderReferrerPolicy:        "no-referrer",
+	"Cross-Origin-Resource-Policy":    "same-origin",
+}
+
+func protect(c fiber.Ctx) {
+	for k, v := range answerHeaders {
+		c.Set(k, v)
+	}
+}
+
 func (g *httpGuard) handle(action, failed string, call func(fiber.Ctx) error) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		c.Set(fiber.HeaderCacheControl, "no-store")
-		c.Set(fiber.HeaderXContentTypeOptions, "nosniff")
+		protect(c)
 		if err := g.safely(c, action, failed, func() error { return call(c) }); err != nil {
 			return g.writeError(c, err, failed)
 		}

@@ -26,7 +26,7 @@ Paths are shown as mounted with `sk.Mount(api.Group("/v1"))`. With Fiber you cho
 | Error | JSON:API document, `application/vnd.api+json`, always one error |
 | Times, ids | UTC in RFC 3339; UUIDv7 |
 | Tokens, keys, signatures | base64url without `=` |
-| Headers | always `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. HSTS is the job of your proxy |
+| Headers | always `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` and a `Content-Security-Policy` that allows nothing, also when your own app sets no security headers. HSTS is the job of your proxy |
 
 **Why so strict?** Unknown and repeated fields are where two programs can read the same request differently, for example a firewall and Shinkai.
 

@@ -127,7 +127,7 @@ A quarter of the hashing places and of the messages per minute is kept for known
 | Area | Rule |
 |---|---|
 | Requests | exactly `application/json`; at most 8 KiB, 16 KiB when a method is added; unknown, repeated or differently written fields (`Password`) are refused |
-| Answers | always `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. HSTS is the job of your proxy |
+| Answers | always `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` and a `Content-Security-Policy` that allows nothing, also when your own app sets no security headers. HSTS is the job of your proxy |
 | Crashes | caught in handlers, direct calls, the worker and `OnEvent`; answer `LOGIN-FAILED` |
 | Direct Go calls | a missing IP is refused; the returned error hides the same reasons as HTTP |
 | Database | the standalone service refuses a remote database without `sslmode=verify-full`; the running service has a user without rights to change tables |
