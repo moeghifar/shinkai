@@ -1,0 +1,48 @@
+{
+  "service_name": "Tokoku",
+  "login": {
+    "options": [
+      { "steps": ["identifier_password", "pin"], "mfa": "required" }
+    ]
+  },
+  "methods": {
+    "pin": {
+      "min_length": 6,
+      "max_length": 6,
+      "throttle": {
+        "delays": ["1s", "2m", "5m"],
+        "new_logins": 2,
+        "final": { "action": "wait", "wait": "24h" },
+        "reset_after": "24h"
+      }
+    },
+    "mfa_authenticator": {
+      "kind": "totp",
+      "algorithms": ["sha1", "sha256", "sha512"],
+      "default": "sha1",
+      "digits": 6,
+      "period": "30s",
+      "skew_steps": { "back": 1, "ahead": 0 },
+      "throttle": {
+        "tries_per_delay": 5,
+        "delays": ["10m", "1h"],
+        "final": { "action": "wait", "wait": "24h" },
+        "reset_after": "168h"
+      }
+    },
+    "recovery_codes": {
+      "count": 10,
+      "throttle": {
+        "tries_per_delay": 5,
+        "delays": ["10m", "1h"],
+        "final": { "action": "wait", "wait": "24h" },
+        "reset_after": "168h"
+      }
+    }
+  },
+  "mfa": {
+    "mode": "optional",
+    "methods": ["mfa_authenticator"],
+    "confirm": "login"
+  }
+}

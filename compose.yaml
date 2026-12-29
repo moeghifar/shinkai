@@ -1,0 +1,55 @@
+# Only for trying Shinkai on your own machine: one database user for everything, and no TLS.
+# SHINKAI_MASTER_KEY must be set, see README.md.
+name: shinkai
+
+x-shinkai: &shinkai
+  build: .
+  image: shinkai:local
+  environment:
+    APP_ENV: local
+    LOG_FORMAT: text
+    SHINKAI_MASTER_KEY: ${SHINKAI_MASTER_KEY:?make one with openssl rand -base64 32 and keep it, see README.md}
+    SHINKAI_CONFIG: /etc/shinkai/shinkai.json
+    DB_DSN: postgres://postgres:local-only@db:5432/shinkai?sslmode=disable
+    SHINKAI_DB_INSECURE: "true" # the network below never leaves this machine
+  volumes:
+    - ./shinkai.example.json:/etc/shinkai/shinkai.json:ro
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  db:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_PASSWORD: local-only # the port is not published
+      POSTGRES_DB: shinkai
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      # -h: during the first start, the server only listens on its socket and restarts once
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "shinkai"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  migrate:
+    <<: *shinkai
+    command: ["db", "up"]
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+
+  shinkai:
+    <<: *shinkai
+    ports:
+      - "127.0.0.1:8080:8080"
+    stop_grace_period: 30s # open requests 10 s, then the worker 10 s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db:
