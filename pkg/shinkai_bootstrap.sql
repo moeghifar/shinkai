@@ -105,7 +105,7 @@ CREATE TABLE shinkai_factors (                    -- one row per authenticator o
     status            text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'disabled')),
     label             text,                       -- "iPhone Budi", encrypted
     secret            text,                       -- TOTP and HOTP seed, encrypted
-    key_id            bigint     , -- the key that encrypted label and secret
+    key_id            bigint, -- the key that encrypted label and secret
     public_key        bytea,                      -- passkey: COSE key; device: P-256 (65 bytes) + ML-DSA-65 (1952 bytes)
     credential_lookup bytea       UNIQUE CHECK (octet_length(credential_lookup) = 32), -- HMAC of the passkey or device key id
     params            jsonb       NOT NULL DEFAULT '{}', -- algorithm, digits, period; transports; platform
@@ -134,7 +134,7 @@ CREATE TABLE shinkai_otp (                          -- sending only: the place i
     channel      text        NOT NULL CHECK (channel IN ('email', 'sms', 'whatsapp')),
     purpose      text        NOT NULL CHECK (purpose IN ('login', 'confirm', 'verify')),
     address      text,                               -- encrypted; NULL = unknown address, nothing is sent
-    key_id       bigint     , -- the key that encrypted address
+    key_id       bigint, -- the key that encrypted address
     locale       text        NOT NULL,
     status       text        NOT NULL CHECK (status IN ('waiting', 'sending', 'sent', 'failed', 'skipped')),
     send_tries   smallint    NOT NULL DEFAULT 0,     -- for this message
@@ -197,7 +197,7 @@ CREATE TABLE shinkai_logins (                        -- one row per login that i
     code_at         timestamptz,                     -- the time that is part of the code; NULL = no code asked, or used up
     code_tries      smallint    NOT NULL DEFAULT 0,  -- wrong tries for this code
     secret          text,                            -- encrypted. OIDC: nonce, PKCE secret, provider user id, values to fill. Setup of a device lock: its credential_id
-    key_id          bigint     ,
+    key_id          bigint,
     setup_factor    uuid        REFERENCES shinkai_factors (id) ON DELETE SET NULL, -- the pending authenticator of this login only
     created_at      timestamptz NOT NULL DEFAULT now(),
     expires_at      timestamptz NOT NULL,

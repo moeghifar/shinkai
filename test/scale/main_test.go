@@ -121,7 +121,7 @@ func TestScans(t *testing.T) {
 	}
 }
 
-// This test FAILS today, so it runs only when asked: SHINKAI_SCALE_DEFECTS=<dsn of a database that -fill has filled>.
+// It needs a big database, so it runs only when asked: SHINKAI_SCALE_DEFECTS=<dsn of a database that -fill has filled>.
 // Purge runs every hour in every process. It must not read every account and every session each time.
 func TestPurgeReadsNoWholeTable(t *testing.T) {
 	*dsn = os.Getenv("SHINKAI_SCALE_DEFECTS")

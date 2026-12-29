@@ -83,6 +83,17 @@ Off by default. With `cache.session_ttl` above `0s`, up to 60 seconds, each serv
 - A session never works after `expires_at`, and AAL2 ends on time.
 - Only found sessions are kept, by the hash of the token. "Not found" and errors are always asked again.
 
+**Which time?** Measured with 6,000 checks a second. "Saved" are queries to the database, on top of the sharing below:
+
+| `session_ttl` | Saved, pages with 6 checks opened every 30 s | Saved, a few people do most of it | An ended session still works on other servers |
+|---|---|---|---|
+| `1s` | 3% | 56% | up to 1 s |
+| **`5s`** | **15%** | **69%** | **up to 5 s, 2.5 s on average** |
+| `30s` | 50% | 83% | up to 30 s |
+| `60s` | 67% | 88% | up to 60 s |
+
+**Leave it off until the database is busy.** Then take `5s`: the gain bends at 5.5 s for the second pattern and at 22 s for the first, and the shorter one costs less security. At this load the cache doesn't make the slowest 1% of answers faster. One session needs about 700 bytes. Measure your own pattern with [test/load](../../../test/load/README.md).
+
 **With or without the cache**, equal checks that arrive while one query runs share its answer. So a check that comes right after a change on another server can still get the answer of a query that started before it. That lasts as long as this one query, normally milliseconds, never more than 15 seconds. After a change by Shinkai on the same server, nobody joins an older query.
 
 ## Refresh

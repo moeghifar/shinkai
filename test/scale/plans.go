@@ -140,7 +140,7 @@ func (p plan) scans() (out []string) {
 // smallTables gives the tables that -fill leaves empty enough rows for the planner to care, as after a busy day.
 const smallTables = `
 CREATE TEMP TABLE picked ON COMMIT DROP AS SELECT id, sha256(id::text::bytea) AS h, row_number() OVER () AS n FROM (SELECT id FROM shinkai_accounts LIMIT 50000) a;
-INSERT INTO shinkai_attempts (kind, lookup_hash, tries) SELECT 'identifier_password', h, 1 FROM picked;
+INSERT INTO shinkai_attempts (kind, lookup_hash, tries, reset_at) SELECT 'identifier_password', h, 1, now() + interval '7 days' FROM picked;
 INSERT INTO shinkai_logins (ticket_hash, account_id, login_version, first_method, device_type, device_key, expires_at)
     SELECT h, id, 1, 'identifier_password', 'web', decode(repeat('00', 65), 'hex'), now() + interval '15 min' - n * interval '1 s' FROM picked;
 INSERT INTO shinkai_factors (id, account_id, kind, status, secret, key_id)
