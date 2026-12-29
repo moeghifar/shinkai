@@ -1,0 +1,36 @@
+# PostgreSQL for the load and scale tests. Only for measuring on your own machine.
+#   docker compose -f test/load/compose.yaml up -d --wait           the load test, port 55470
+#   docker compose -f test/load/compose.yaml --profile scale up -d --wait scale     many users, port 55471
+#   docker compose -f test/load/compose.yaml --profile scale down -v     removes both with their data
+name: shinkai-load
+
+x-db: &db
+  image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+  environment:
+    POSTGRES_PASSWORD: local-only
+    POSTGRES_DB: load
+  healthcheck:
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "load"]
+    interval: 2s
+    timeout: 5s
+    retries: 60
+
+services:
+  db: # default settings, so results can be compared with the ones in .docs/review.md
+    <<: *db
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    ports: ["127.0.0.1:55470:5432"]
+    volumes: ["db:/var/lib/postgresql"]
+
+  scale:
+    <<: *db
+    profiles: [scale]
+    shm_size: 4g
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "shared_buffers=8GB",
+      "-c", "maintenance_work_mem=2GB", "-c", "max_wal_size=32GB", "-c", "checkpoint_timeout=15min"]
+    ports: ["127.0.0.1:55471:5432"]
+    volumes: ["scale:/var/lib/postgresql"]
+
+volumes:
+  db:
+  scale:
