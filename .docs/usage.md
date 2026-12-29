@@ -3,7 +3,9 @@
 This page is for whoever builds the login page or the app. It covers the login as it works today. All fields are in [openapi.yaml](openapi.yaml), all rules on the [login page](modules/login/README.md).
 
 - [The one rule](#the-one-rule)
-- [Which call, and when](#which-call-and-when)
+- [If the state is X, call Y](#if-the-state-is-x-call-y)
+- [Why no step can be skipped](#why-no-step-can-be-skipped)
+- [What each call is for](#what-each-call-is-for)
 - [Examples](#examples)
 - [The same loop for every login](#the-same-loop-for-every-login)
 - [When something is wrong](#when-something-is-wrong)
@@ -29,21 +31,78 @@ You always start with `POST /v1/login`. Then look at the status:
 - `action` is `verify` (the person proves something) or `setup` (the person has to add something first).
 - `methods` are the ways to do it. If there are several, the person chooses one.
 
-## Which call, and when
+## If the state is X, call Y
 
-Find your `next` in this table:
+The server keeps the state of each login. You read it from the last answer:
 
-| `action` | `methods` has | What the person sees | You call |
+| State | How you see it | You call | Then |
 |---|---|---|---|
-| `verify` | `pin` | "Enter your PIN" | `/step` |
-| `verify` | `mfa_authenticator` | "Enter the code from your authenticator app" | `/step` |
-| `verify` | `recovery_code` | "Enter a recovery code" | `/step` |
-| `verify` | `email_otp`, `phone_otp`, **and the answer has `sent`** | "Enter the code we sent you" | `/step` |
-| `verify` | `email_otp`, `phone_otp`, **without `sent`** | the same, after your call | **`/challenge`**, then `/step` |
-| `setup` | `pin` | "Choose a PIN" | `/step` with the new PIN |
-| `setup` | `mfa_authenticator` | a QR code, then "Enter the code from the app" | **`/setup`**, then `/step` |
+| **1. Start** | no ticket yet | `/login` | read the answer |
+| **2. Code needed** | 202, `verify`, `email_otp` or `phone_otp`, **without `sent`** | **`/challenge`** | state 3 |
+| **3. Code asked for** | 202 with `sent` | `/step` with the code. "Send again": `/challenge` | read the answer |
+| **4. PIN needed** | 202, `verify`, `pin` | `/step` with the PIN | read the answer |
+| **5. MFA needed** | 202, `verify`, `mfa_authenticator`, maybe also `recovery_code` | `/step` with the code | read the answer |
+| **6. New PIN needed** | 202, `setup`, `pin` | `/step` with the new PIN | read the answer |
+| **7. Authenticator missing** | 202, `setup`, `mfa_authenticator` | **`/setup`**, show the QR code, then `/step` with the code from the app | state 8: this is always the last step |
+| **8. Signed in** | **200** | your app, `GET /v1/session` | state 1, when the session ends |
+| **Ended** | 401 `LOGIN-EXPIRED` or `PIN-LOCKED` | `/login` | start again |
 
-In one sentence each:
+**"Read the answer"** means: a 202 is again one of the states 2 to 7, a 200 is state 8. Which one follows depends on your config and on the person, so don't build a fixed order into your app.
+
+```mermaid
+stateDiagram-v2
+    state "Something is missing (202, states 2 to 7)" as Missing
+    state "Signed in (200)" as SignedIn
+    [*] --> Start
+    Start --> Missing: login
+    Start --> SignedIn: login
+    Missing --> Missing: step, challenge or setup
+    Missing --> SignedIn: step
+    Missing --> Start: ended or too late
+    SignedIn --> Start: session ended
+```
+
+**What if I call the wrong one?** Nothing happens to the login: you get 400 `LOGIN-VALIDATION`, the state stays the same, and it doesn't count as a wrong code or PIN. It does count as a request for the limit per IP.
+
+| Example | Answer |
+|---|---|
+| MFA code while the PIN is needed | 400 `LOGIN-VALIDATION` |
+| `/setup` when the person already has an authenticator | 400 `LOGIN-VALIDATION` |
+| `/challenge` when no code is needed | 400 `LOGIN-VALIDATION` |
+| the same correct step twice, or an old ticket | 401 `LOGIN-EXPIRED` |
+| a ticket instead of a session, at `GET /v1/session` | 401 `SESSION-INVALID` |
+
+## Why no step can be skipped
+
+**The state is in the database, not in a cookie and not in the request.** There is nothing in the browser that somebody could change to get further. The ticket is only a random number that finds the row.
+
+At every call with a ticket, the server checks in this order:
+
+| # | Check | Stops |
+|---|---|---|
+| 1 | the request comes from an allowed website | other websites acting for the person |
+| 2 | the ticket exists and isn't too old | made-up and old tickets |
+| 3 | the signature is from **the device that started this login**, over this call and this body | stolen tickets, changed requests |
+| 4 | the account is still active, and its password, PIN and MFA haven't changed since | logins that should have ended |
+| 5 | what is needed **now**, worked out again from the config, the account and the steps done | skipped, repeated or swapped steps |
+| 6 | the code or PIN is right, and tries are left | guessing |
+
+After a correct step, checks 4 and 5 run once more with the row locked, and the ticket is replaced. So of 40 equal requests at the same moment only one counts. **A session, and with it the cookies, is only created when nothing is missing anymore.**
+
+| | Ticket, during the login | Cookies, after the login |
+|---|---|---|
+| Where | in the memory of your page, sent in the body | `__Host-shinkai` and `__Host-shinkai-refresh`, set by the server |
+| Can scripts read it? | yes, but it is useless without the key of the device | no (`HttpOnly`) |
+| Opens your app? | never | yes |
+| Lives | until the next correct step, at most 15 minutes | access: 1 hour |
+
+**Why isn't the ticket a cookie?** It isn't needed: the signature protects it already. Without a cookie, another website can't make the browser send it along, and two tabs can't mix up their logins.
+
+**One thing no login can stop:** a bad script on your own login page sees what the person types. See the rules in the [frontend guide](frontend.md#rules-that-keep-it-safe).
+
+These cases are tested against the real service: [steps_test.go](../test/security/steps_test.go) and [web_test.go](../test/security/web_test.go).
+
+## What each call is for
 
 | Call | Use it to | Never needed for |
 |---|---|---|
