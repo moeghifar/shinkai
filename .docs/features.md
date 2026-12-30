@@ -92,7 +92,8 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - Reset PIN or MFA with a command [ ]
 - Suspend or close an account [~] the status is obeyed, but only SQL can set it
 - Delete a person [~] closed accounts are deleted on their date, but nothing closes one yet
-- Find, read and change a person [ ]
+- Find a person by proven email, phone or username, in Go [v]
+- Read and change a person [ ]
 - Set or change a password [ ]
 - Forgotten password [ ]
 - Signup by the person [ ]

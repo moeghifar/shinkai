@@ -46,7 +46,7 @@ Where Shinkai is ahead of other login projects, and what it lacks. Read this bef
 |---|---|---|---|
 | 1 | Refresh, logout, sign out everywhere | everyone | phase 1 |
 | 2 | Forgotten password, change password | everyone with passwords | phase 2 |
-| 3 | Account control: find, suspend, close, end sessions | every server | phase 2 |
+| 3 | Account control: suspend, close, end sessions, set a password | every server | phase 2 |
 | 4 | Signup with a check of the address | all of them | phase 3 |
 | 5 | Add or remove MFA, see devices (self-service) | Kratos, Hanko, every server | phase 3 |
 | 6 | Step-up: prove MFA again inside a session | Kratos, Keycloak | phase 3 |

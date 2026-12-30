@@ -5,11 +5,65 @@
 
 # Shinkai
 
-Shinkai is a slim login service written in Go. You import it into your own project, or run it as a standalone service. It needs PostgreSQL 18 and nothing else.
+**A login you can read, change and own.** Shinkai is a login service written in Go. Import it as a package, or run it as one small binary. It needs PostgreSQL 18 and nothing else.
 
-You choose in one JSON file how people log in: password, code by message, PIN, and a second step on top.
+You say in one JSON file how people log in: password, code by message, PIN, authenticator app, in the order you want. The server then leads every app through it, one step at a time.
 
-> **Shinkai is not ready for real users.** The login works, but there is no refresh or logout yet, and nobody outside has tested it. Try it with made-up data.
+> **Not ready for real users yet.** The login works, but refresh and logout come next, and nobody outside has tested it. Try it with made-up data.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant App as Your web or mobile app
+    participant S as Shinkai
+    participant DB as PostgreSQL
+    App->>S: POST /v1/login, signed by the device
+    S->>DB: count the try, then check the password
+    S-->>App: 202, next: verify the authenticator app
+    App->>S: POST /v1/login/step, signed by the same device
+    S->>DB: lock the login, check again, create the session
+    S-->>App: 200, signed in
+```
+
+**202 means "something is still missing", 200 means signed in.** The server alone knows the state, so no app can skip a step. Change the config, and the same app code follows the new steps.
+
+The whole API is six calls: start, step, send a code, set up an authenticator, list the login ways, and ask who is signed in.
+
+## What makes it different
+
+| | What Shinkai does |
+|---|---|
+| **The device signs every login call** | Each browser or phone has its own key and signs the whole request. A stolen login ticket is useless on another device, and a changed request is refused |
+| **Guessing hits a wall by default** | Every try is counted before it is checked. Waits grow, and after 100 wrong tries only you can unlock. A stranger's tries don't block a device you already use |
+| **Strangers can't learn who has an account** | Known and unknown addresses get the same answer, after the same minimum time |
+| **A stolen database says little** | Emails and phones are encrypted, password hashes too. Session tokens are stored only as hashes, codes by message not at all |
+| **The config decides, not the code** | Methods, order, limits, waiting times and texts are settings. Settings weaker than NIST or OWASP advise give a warning at start |
+| **It says what it can't do** | Known [risks](.docs/review.md#what-stays-a-risk), [gaps to the standards](.docs/compliance.md) and [what other projects do better](.docs/comparison.md#what-shinkai-lacks) are written down |
+
+## Measured
+
+On one desktop machine (Ryzen 9 9950X3D, 32 threads) that ran the client, the service and the database together:
+
+| | Result |
+|---|---|
+| Session checks, every one for a random person | about 71,000 a second |
+| Session checks, pages that ask 6 times at once | about 258,000 a second: equal reads share one query |
+| Password logins | about 275 a second. Slow on purpose: 600,000 rounds of hashing stop guessing |
+| Largest database tested | 100 million accounts, 85 GB |
+
+How it was measured, and what it does not say: [performance](.docs/performance.md).
+
+## Built with
+
+| Part | Choice | Why |
+|---|---|---|
+| Language | Go | one static binary, one package to import |
+| Database | PostgreSQL 18, through pgx | the only thing you run; no Redis, no queue |
+| HTTP | Fiber v3 and xttp, or no HTTP at all | mount all routes, pick single handlers, or call the Go functions |
+| Passwords | PBKDF2-SHA256, 600,000 rounds, then encrypted | allowed by NIST, in Go's standard library |
+| Device key | ECDSA P-256 | in every browser, and in the secure chips of phones |
+| Equal reads | singleflight, with an optional memory cache | one query for many equal questions |
 
 ## Status
 
@@ -20,13 +74,12 @@ You choose in one JSON file how people log in: password, code by message, PIN, a
 | PIN | works |
 | Authenticator app and recovery codes | works |
 | Checking who is signed in | works |
-| Create, verify and unlock accounts, from Go or the command line | works |
-| Login with Google and other OIDC providers | not yet |
-| Passkey, device lock | not yet |
-| Refresh and logout | not yet, they come right after the login |
-| Bun instead of pgx | not yet |
+| Create, find, verify and unlock accounts, reset PIN and MFA | works from Go; create, verify and unlock also from the command line |
+| Refresh and logout | next |
+| Forgotten password, account control | after that |
+| Passkey, Google and other OIDC providers, Bun | later, see the [roadmap](.docs/roadmap.md) |
 
-If your config asks for a passkey or device lock, Shinkai refuses to start. The tests and their results are in the [review](.docs/review.md#tests).
+If your config asks for something that isn't built, Shinkai refuses to start. The tests and their results are in the [review](.docs/review.md#tests).
 
 ## Try it with Docker
 
@@ -133,6 +186,8 @@ Good to know:
 - [Login, step by step](.docs/modules/login/README.md)
 - [Security](.docs/architecture/security.md) and the [review with known risks](.docs/review.md)
 - [Standards followed and open gaps](.docs/compliance.md), [performance](.docs/performance.md)
+- [Using the API](.docs/usage.md), the [frontend guide](.docs/frontend.md) and [recorded logins](.docs/flows.md)
+- [Design system](.docs/design.md): colours, type and logo
 - [What is built](.docs/features.md), [what comes next](.docs/roadmap.md), and [Shinkai next to other projects](.docs/comparison.md)
 
 ## Security and licence
