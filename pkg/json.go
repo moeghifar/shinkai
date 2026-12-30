@@ -8,20 +8,15 @@ import (
 	"strings"
 )
 
-// badJSON says where and why. Error leaves the path out: in a request, names are chosen by the client.
 type badJSON struct{ path, reason string }
 
 func (e *badJSON) Error() string { return e.reason }
 
-// jsonHint is a reason of our own types. It is safe to show, because it never holds the value.
 type jsonHint string
 
 func (h jsonHint) Error() string { return string(h) }
 
-// strictJSON decodes one JSON value: unknown, repeated and differently spelled fields and trailing data are errors.
-// The error never holds a value from the input.
 func strictJSON(b []byte, v any) error {
-	// v2 already refuses repeated names, other spellings, trailing data and invalid UTF-8
 	err := json.Unmarshal(b, v, json.RejectUnknownMembers(true))
 	if err == nil {
 		return nil
@@ -46,7 +41,6 @@ func strictJSON(b []byte, v any) error {
 	return &badJSON{"", "can't be read"}
 }
 
-// jsonPath turns /login/options/0/steps into login.options[0].steps.
 func jsonPath(p jsontext.Pointer) string {
 	var s strings.Builder
 	for t := range p.Tokens() {

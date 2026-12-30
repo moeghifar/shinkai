@@ -7,20 +7,18 @@ import (
 	"time"
 )
 
-// counter is one count of wrong tries: a method, for whom, and its rule.
 type counter struct {
-	kind string // the method, with "device:" in front for a known device
+	kind string
 	hash []byte
 	rule CountRule
 }
 
-// ruleOf writes a Throttle in the form of the counting statement.
 func ruleOf(method string, t Throttle) CountRule {
 	r := CountRule{TriesPerDelay: t.TriesPerDelay, Delays: durations(t.Delays), ResetAfter: t.ResetAfter.D(), LockAfter: t.LockAfter}
 	if t.Final.Action != "lock" {
 		r.FinalWait = t.Final.Wait.D()
 	}
-	if method == MethodPIN { // one try per delay; the login ends after each round, so there is no wait then
+	if method == MethodPIN {
 		round := slices.Clone(r.Delays)
 		r.TriesPerDelay, r.Delays = 1, nil
 		for i := range t.NewLogins + 1 {
@@ -33,7 +31,6 @@ func ruleOf(method string, t Throttle) CountRule {
 	return r
 }
 
-// counter chooses the count: a known device has its own, everybody else shares the one of the address or account.
 func (s *Shinkai) counter(method string, lookup []byte, a *Account, dev []byte) counter {
 	c := counter{kind: method, hash: lookup, rule: ruleOf(method, s.set.throttle(method))}
 	switch {
@@ -45,7 +42,6 @@ func (s *Shinkai) counter(method string, lookup []byte, a *Account, dev []byte) 
 	return c
 }
 
-// lock notes after a wrong try a block for unknown devices on the account: only to show it, nothing decides with it.
 func (s *Shinkai) lock(ctx context.Context, c counter, a *Account, n Counted) {
 	if a == nil || strings.HasPrefix(c.kind, "device:") || !n.Forever && n.BlockedFor < time.Minute {
 		return
@@ -60,7 +56,6 @@ func (s *Shinkai) lock(ctx context.Context, c counter, a *Account, n Counted) {
 	}
 }
 
-// count counts one try. A try that is blocked ends here with code.
 func (s *Shinkai) count(ctx context.Context, ev *Event, c counter, code string) (Counted, error) {
 	try, err := s.store.Count(ctx, c.kind, c.hash, c.rule)
 	if err == nil && !try.OK {
@@ -76,8 +71,6 @@ func blocked(code string, n Counted) error {
 	return wait(code, max(1, seconds(n.BlockedFor)))
 }
 
-// clear ends the counts of these methods on the side the person used: this known device, or all unknown devices.
-// Counts of an address stay unless all is true: a stranger who is guessing would see that somebody logged in.
 func (s *Shinkai) clear(ctx context.Context, tx Store, a *Account, dev []byte, methods []string, all bool) error {
 	var kinds []string
 	for _, m := range methods {

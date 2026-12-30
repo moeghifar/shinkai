@@ -17,7 +17,6 @@ import (
 	shinkai "github.com/moeghifar/shinkai/pkg"
 )
 
-// start is what serve and the account commands share. The log goes to w.
 func start(ctx context.Context, conf config.Config, w io.Writer) (*shinkai.Shinkai, *shinkai.Settings, *pgxpool.Pool, error) {
 	set, err := conf.Settings()
 	if err != nil {
@@ -57,7 +56,6 @@ func start(ctx context.Context, conf config.Config, w io.Writer) (*shinkai.Shink
 	return sk, set, pool, nil
 }
 
-// initLog sets the default logger. The environment wins over the JSON file.
 func initLog(w io.Writer, conf config.Config, file shinkai.LogSettings) error {
 	var level slog.Level
 	if err := level.UnmarshalText([]byte(cmp.Or(conf.Log.Level, file.Level, "info"))); err != nil {
@@ -97,7 +95,7 @@ func poolConfig(conf config.Config) (*pgxpool.Config, error) {
 	}
 	c, err := pgxpool.ParseConfig(string(conf.Database.DSN))
 	if err != nil {
-		return nil, errors.New("DB_DSN is not a valid PostgreSQL connection string") // the cause may quote the password
+		return nil, errors.New("DB_DSN is not a valid PostgreSQL connection string")
 	}
 	if host := unprotectedHost(&c.ConnConfig.Config); host != "" {
 		if !conf.Database.Insecure {
@@ -114,8 +112,6 @@ func poolConfig(conf config.Config) (*pgxpool.Config, error) {
 	return c, nil
 }
 
-// limitQueries stops a stuck query from holding a connection forever. Not for `db up`: a migration may need longer.
-// The DSN can set other values.
 func limitQueries(c *pgxpool.Config) {
 	for _, k := range []string{"statement_timeout", "idle_in_transaction_session_timeout"} {
 		if c.ConnConfig.RuntimeParams[k] == "" {
@@ -124,8 +120,6 @@ func limitQueries(c *pgxpool.Config) {
 	}
 }
 
-// unprotectedHost returns the first host on another machine that pgx may talk to without checking its certificate and
-// name. It looks at what pgx will really do: every host, and every fallback such as the second try of sslmode=prefer.
 func unprotectedHost(c *pgconn.Config) string {
 	tries := append([]*pgconn.FallbackConfig{{Host: c.Host, Port: c.Port, TLSConfig: c.TLSConfig}}, c.Fallbacks...)
 	for _, t := range tries {

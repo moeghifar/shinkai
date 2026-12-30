@@ -48,8 +48,7 @@ func main() {
 	c := &client{
 		base: strings.TrimRight(*base, "/"),
 		http: &http.Client{
-			Timeout: 30 * time.Second,
-			// Never send a password to where a redirect points.
+			Timeout:       30 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		dev:     dev,
@@ -73,7 +72,6 @@ func main() {
 		info.AccountID, strings.Join(info.Methods, " + "), info.AAL, info.ExpiresAt.Local().Format(time.DateTime))
 }
 
-// checkURL refuses to send a password over the network without encryption.
 func checkURL(base string) error {
 	u, err := url.Parse(base)
 	if err != nil {
@@ -121,7 +119,7 @@ func (c *client) login(method, identifier string) (*shinkai.SignedIn, error) {
 			return nil, err
 		}
 		switch res.status {
-		case http.StatusOK: // the only answer that means signed in
+		case http.StatusOK:
 			var s shinkai.SignedIn
 			if err := json.Unmarshal(res.body, &s); err != nil {
 				return nil, err
@@ -129,7 +127,7 @@ func (c *client) login(method, identifier string) (*shinkai.SignedIn, error) {
 			if len(s.RecoveryCodes) > 0 {
 				fmt.Fprintln(c.out, "Your recovery codes. You see them only now:")
 				for _, code := range s.RecoveryCodes {
-					fmt.Fprintln(c.out, " ", string(code)) // a Secret prints as [redacted]
+					fmt.Fprintln(c.out, " ", string(code))
 				}
 			}
 			return &s, nil
@@ -145,7 +143,6 @@ func (c *client) login(method, identifier string) (*shinkai.SignedIn, error) {
 	}
 }
 
-// next does what the server asks for, until a step is accepted or the login is over.
 func (c *client) next(m shinkai.Missing) (*answer, error) {
 	method, err := c.choose(m.Next.Methods)
 	if err != nil {
@@ -157,7 +154,7 @@ func (c *client) next(m shinkai.Missing) (*answer, error) {
 			return nil, err
 		}
 		switch res.status {
-		case http.StatusNoContent: // a PIN: nothing to show
+		case http.StatusNoContent:
 			fmt.Fprintln(c.out, "Choose a new PIN.")
 		case http.StatusAccepted:
 			var s shinkai.SetupResult
@@ -172,7 +169,6 @@ func (c *client) next(m shinkai.Missing) (*answer, error) {
 
 	byMessage := method == shinkai.MethodEmailOTP || method == shinkai.MethodPhoneOTP
 	if byMessage {
-		// As first step the code is on its way already.
 		if m.Sent == nil {
 			if err := c.sendCode(m.Ticket, method); err != nil {
 				return nil, err
@@ -203,7 +199,7 @@ func (c *client) next(m shinkai.Missing) (*answer, error) {
 		if err != nil || !res.again() {
 			return res, err
 		}
-		fmt.Fprintln(c.out, res.problem()) // the ticket still works
+		fmt.Fprintln(c.out, res.problem())
 	}
 }
 
@@ -242,7 +238,7 @@ func (c *client) sendCode(ticket shinkai.Secret, method string) error {
 		if !res.again() {
 			return res.problem()
 		}
-		fmt.Fprintln(c.out, res.problem()) // an older code may still work
+		fmt.Fprintln(c.out, res.problem())
 		return nil
 	}
 	var r shinkai.ChallengeResult
@@ -261,7 +257,6 @@ func (c *client) tellCode(sent *bool, wait int) {
 	fmt.Fprintf(c.out, "A code is on its way. An empty line sends a new one, possible in %d seconds.\n", wait)
 }
 
-// withTicket signs the body exactly as it is sent.
 func (c *client) withTicket(call string, ticket shinkai.Secret, fields map[string]string) (*answer, error) {
 	fields["ticket"] = string(ticket)
 	body, err := json.Marshal(fields)
@@ -339,7 +334,6 @@ func (a *answer) problem() error {
 	return errors.New(s)
 }
 
-// again: the input was wrong, but this login goes on.
 func (a *answer) again() bool {
 	code, _, _ := a.code()
 	switch a.status {

@@ -11,9 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Times: now() is the start of the transaction, so it is too old after waiting for a lock.
-// Everything that decides uses clock_timestamp(). now() stays where an index needs it and old is only stricter.
-
 type pgxDB interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -22,7 +19,7 @@ type pgxDB interface {
 
 type pgxStore struct {
 	db   pgxDB
-	pool *pgxpool.Pool // nil inside Tx
+	pool *pgxpool.Pool
 }
 
 // PGX is the default Store. Keep the default_transaction_isolation of the pool at PostgreSQL's own default,
@@ -46,7 +43,7 @@ func pgxTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error
 	if err != nil {
 		return err
 	}
-	defer func() { // also on panic; does nothing after a commit
+	defer func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = tx.Rollback(ctx)
@@ -54,10 +51,9 @@ func pgxTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error
 	if err := fn(tx); err != nil {
 		return err
 	}
-	return tx.Commit(ctx) // an error if a statement failed and fn hid it
+	return tx.Commit(ctx)
 }
 
-// pgxErr translates the errors that have a meaning.
 func pgxErr(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNoRow
@@ -73,13 +69,11 @@ func (s *pgxStore) exec(ctx context.Context, sql string, args ...any) error {
 	return pgxErr(err)
 }
 
-// changed says whether a row matched.
 func (s *pgxStore) changed(ctx context.Context, sql string, args ...any) (bool, error) {
 	tag, err := s.db.Exec(ctx, sql, args...)
 	return err == nil && tag.RowsAffected() > 0, pgxErr(err)
 }
 
-// must is exec for a row that has to exist.
 func (s *pgxStore) must(ctx context.Context, sql string, args ...any) error {
 	ok, err := s.changed(ctx, sql, args...)
 	if err == nil && !ok {
@@ -87,8 +81,6 @@ func (s *pgxStore) must(ctx context.Context, sql string, args ...any) error {
 	}
 	return err
 }
-
-// keys
 
 func (s *pgxStore) LockKeys(ctx context.Context) error {
 	if s.pool != nil {
@@ -118,8 +110,6 @@ func (s *pgxStore) HasAccounts(ctx context.Context) (ok bool, err error) {
 	return ok, err
 }
 
-// accounts
-
 func (s *pgxStore) InsertAccount(ctx context.Context, a NewAccount) error {
 	if a.Data == nil {
 		a.Data = map[string]string{}
@@ -141,7 +131,6 @@ FROM unnest($7::text[], $8::bytea[], $9::boolean[]) AS u (f, l, v)`,
 		a.ID, a.Status, a.PasswordHash, a.Locale, a.Data, a.KeyID, fields, lookups, verified)
 }
 
-// One query for everything a login decides on, the same for a missing account. $1 device hash.
 const accountSQL = `
 SELECT a.id, shinkai_account_status(a.status, a.status_until), a.password_hash, a.pin_hash, a.session_version,
     a.login_version, coalesce(a.locale, ''), a.mfa_grace_logins, a.first_login_at, a.created_at,
@@ -181,7 +170,6 @@ func (s *pgxStore) LockAccount(ctx context.Context, id uuid.UUID, deviceHash []b
 	if s.pool != nil {
 		return nil, errNoTx
 	}
-	// Two statements: with one, the other tables would still be read as they were before waiting for the lock.
 	if err := s.must(ctx, `SELECT 1 FROM shinkai_accounts WHERE id = $1 FOR NO KEY UPDATE`, id); err != nil {
 		return nil, err
 	}
@@ -203,7 +191,6 @@ UPDATE shinkai_accounts a SET login_version = login_version + 1, updated_at = cl
 FROM i WHERE a.id = i.account_id`, id, field)
 }
 
-// key_id covers both hashes, so it stays at the older key while the other hash still has it.
 func (s *pgxStore) Rehash(ctx context.Context, id uuid.UUID, old, new string, keyID int64) error {
 	return s.exec(ctx, `
 UPDATE shinkai_accounts SET password_hash = $3, updated_at = clock_timestamp(),
@@ -263,16 +250,11 @@ UPDATE shinkai_accounts SET session_version = session_version + 1, login_version
 WHERE id = $1`, id)
 }
 
-// wrong tries
-
-// The end of the block that try n starts at time c, if any. $3 tries_per_delay, $4 delays, $5 final wait (NULL = forever),
-// $7 tries in a row until the block is for ever (0 = never).
 const blockSQL = `CASE WHEN $7::int > 0 AND n >= $7::int THEN 'infinity'
     WHEN n % $3::int <> 0 THEN NULL
     WHEN n / $3::int <= cardinality($4::interval[]) THEN c + ($4::interval[])[n / $3::int]
     WHEN $5::interval IS NULL THEN 'infinity' ELSE c + $5::interval END`
 
-// Far beyond every list of delays the number goes one round back, so it can't overflow and keeps blocking.
 const countSQL = `
 INSERT INTO shinkai_attempts AS t (kind, lookup_hash, tries, banned_until, updated_at, reset_at)
 SELECT $1, $2, n, ` + blockSQL + `, c, c + $6::interval FROM (SELECT clock_timestamp() AS c, 1 AS n) x
@@ -308,7 +290,7 @@ FROM shinkai_attempts WHERE kind = $1 AND lookup_hash = $2`, kind, hash).Scan(&c
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Counted{}, err
 	}
-	if !c.Forever { // the block may have ended between the two statements
+	if !c.Forever {
 		c.BlockedFor = max(c.BlockedFor, time.Millisecond)
 	}
 	return c, nil
@@ -331,7 +313,6 @@ WHERE kind = $1 AND lookup_hash = $2 AND tries < 2000000000`, kind, hash, lockAf
 }
 
 func (s *pgxStore) ClearCounts(ctx context.Context, kinds []string, hashes [][]byte) error {
-	// locked in one order, so two calls can't block each other
 	return s.exec(ctx, `
 WITH q AS (
     SELECT kind, lookup_hash FROM shinkai_attempts
@@ -339,8 +320,6 @@ WITH q AS (
 )
 DELETE FROM shinkai_attempts t USING q WHERE t.kind = q.kind AND t.lookup_hash = q.lookup_hash`, kinds, hashes)
 }
-
-// running logins
 
 func (s *pgxStore) InsertLogin(ctx context.Context, l LoginRow, ttl time.Duration) error {
 	return s.exec(ctx, `
@@ -374,13 +353,11 @@ func (s *pgxStore) LockLogin(ctx context.Context, ticketHash []byte) (*LoginRow,
 	if s.pool != nil {
 		return nil, errNoTx
 	}
-	// PostgreSQL doesn't check a condition again if the row was only locked, so the end is compared after the lock.
 	return s.login(ctx, `
 WITH l AS MATERIALIZED (SELECT `+loginColumns+`, expires_at FROM shinkai_logins WHERE ticket_hash = $1 FOR UPDATE)
 SELECT `+loginColumns+` FROM l WHERE expires_at > clock_timestamp()`, ticketHash)
 }
 
-// setup_factor is cleared: a proven step is no longer a pending setup.
 func (s *pgxStore) AdvanceLogin(ctx context.Context, ticketHash, newHash []byte, step string, accountID uuid.UUID, loginVersion int, ttl time.Duration) (bool, error) {
 	return s.changed(ctx, `
 UPDATE shinkai_logins
@@ -399,13 +376,10 @@ func (s *pgxStore) SetSetupFactor(ctx context.Context, ticketHash []byte, factor
 WHERE ticket_hash = $1 AND expires_at > clock_timestamp()`, ticketHash, factor)
 }
 
-// sessions
-
 func (s *pgxStore) TrimSessions(ctx context.Context, id uuid.UUID, deviceType string, places int) error {
 	return s.exec(ctx, `DELETE FROM shinkai_sessions WHERE account_id = $1 AND device_type = $2 AND slot > $3`, id, deviceType, places)
 }
 
-// The place: the one this device has, else a free one, else a dead one, else the one refreshed longest ago.
 func (s *pgxStore) PutSession(ctx context.Context, n NewSession) (SessionRow, error) {
 	var r SessionRow
 	err := s.db.QueryRow(ctx, `
@@ -454,9 +428,6 @@ func (s *pgxStore) EndSession(ctx context.Context, accessHash []byte) error {
 WHERE access_hash = $1`, accessHash)
 }
 
-// codes by message
-
-// When the place opens again. per_day is the last number of the query.
 func placeOpensSQL(perDay string) string {
 	return `greatest(o.resend_at, CASE WHEN o.day_sends >= ` + perDay + `::int THEN o.day_start + interval '24h' END)`
 }
@@ -496,7 +467,7 @@ FROM shinkai_otp o WHERE lookup_hash = $1 AND lane = $2`, p.Lookup, p.Lane, p.Pe
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Placed{}, err
 	}
-	r.ResendAfter = max(r.ResendAfter, 1) // it may have opened between the two statements
+	r.ResendAfter = max(r.ResendAfter, 1)
 	return r, nil
 }
 
@@ -551,20 +522,18 @@ func (s *pgxStore) ClaimCode(ctx context.Context, lease, maxAge time.Duration) (
 			return nil, pgxErr(err)
 		}
 		if status == "failed" {
-			continue // too old; the next one
+			continue
 		}
-		// A statement of its own: the claim may return a request that is newer than its view of the logins.
 		err = s.db.QueryRow(ctx, `
 SELECT code_salt, code_at FROM shinkai_logins
 WHERE ticket_hash = $1 AND code_at = $2 AND expires_at > clock_timestamp()`, j.TicketHash, j.RequestedAt).Scan(&j.Salt, &j.CodeAt)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err // the lease ends and another worker takes it
+			return nil, err
 		}
 		return &j, nil
 	}
 }
 
-// Put back without an error means that nothing was tried, so it doesn't count.
 func (s *pgxStore) FinishCode(ctx context.Context, j OTPJob, status, lastError string, nextIn time.Duration) error {
 	return s.exec(ctx, `
 UPDATE shinkai_otp SET status = $6::text, last_error = nullif($7::text, ''),
@@ -574,9 +543,6 @@ WHERE lookup_hash = $1 AND lane = $2 AND ticket_hash = $3 AND requested_at = $4 
 		j.Lookup, j.Lane, j.TicketHash, j.RequestedAt, j.NextAt, status, lastError, nextIn)
 }
 
-// notices
-
-// After 'failed' first_at starts again, otherwise the next event would be too old at once.
 func (s *pgxStore) QueueNotice(ctx context.Context, n NoticeEvent) error {
 	return s.exec(ctx, `
 INSERT INTO shinkai_notices AS s (lookup_hash, name, account_id, address, key_id, locale, detail,
@@ -614,7 +580,6 @@ RETURNING s.lookup_hash, s.name, s.account_id, s.address, s.locale, coalesce(s.d
 	return &j, nil
 }
 
-// d is the day after this mail. The next mail waits for repeat_after, and for the next day if this one is full.
 func (s *pgxStore) SentNotice(ctx context.Context, j NoticeJob, repeatAfter time.Duration, perDay int) error {
 	return s.exec(ctx, `
 UPDATE shinkai_notices s SET
@@ -631,7 +596,6 @@ WHERE s.lookup_hash = $1 AND s.name = $2 AND s.status = 'sending' AND s.next_at 
 		j.Lookup, j.Name, j.Events, j.NextAt, repeatAfter, perDay)
 }
 
-// A failed notice keeps its events for the next mail. Events that came during the last try get their own tries.
 func (s *pgxStore) RetryNotice(ctx context.Context, j NoticeJob, nextIn time.Duration, failed bool, lastError string) error {
 	return s.exec(ctx, `
 UPDATE shinkai_notices SET last_error = nullif($7::text, ''), next_at = clock_timestamp() + $5::interval,
@@ -641,8 +605,6 @@ UPDATE shinkai_notices SET last_error = nullif($7::text, ''), next_at = clock_ti
 WHERE lookup_hash = $1 AND name = $2 AND status = 'sending' AND next_at = $4`,
 		j.Lookup, j.Name, j.Events, j.NextAt, nextIn, failed, lastError)
 }
-
-// MFA methods
 
 func (s *pgxStore) InsertFactor(ctx context.Context, f Factor) error {
 	return s.exec(ctx, `
@@ -700,8 +662,6 @@ func (s *pgxStore) UseRecoveryCode(ctx context.Context, account uuid.UUID, hash 
 WHERE account_id = $1 AND code_hash = $2 AND used_at IS NULL`, account, hash)
 }
 
-// Pending methods stay for Purge: deleting one would lock its login after the account, the wrong order.
-// login_version ends that login, so nobody can finish them.
 func (s *pgxStore) DeleteFactors(ctx context.Context, account uuid.UUID) error {
 	return s.must(ctx, `
 WITH f AS (DELETE FROM shinkai_factors WHERE account_id = $1 AND status <> 'pending'),
@@ -709,8 +669,6 @@ WITH f AS (DELETE FROM shinkai_factors WHERE account_id = $1 AND status <> 'pend
 UPDATE shinkai_accounts SET login_version = login_version + 1, updated_at = clock_timestamp() WHERE id = $1`, account)
 }
 
-// Rows in use are skipped and wait for the next hour.
-// Every statement must use an index: these tables grow with the number of people. Sessions: max_age is at most 30 days.
 var purgeSQL = []string{`
 WITH q AS (SELECT ticket_hash FROM shinkai_logins WHERE expires_at <= now() LIMIT 1000 FOR UPDATE SKIP LOCKED)
 DELETE FROM shinkai_logins t USING q WHERE t.ticket_hash = q.ticket_hash`, `

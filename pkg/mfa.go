@@ -17,38 +17,34 @@ import (
 	"unicode"
 )
 
-// totpParams is stored in shinkai_factors.params.
 type totpParams struct {
 	Algorithm string `json:"algorithm"`
 	Digits    int    `json:"digits"`
-	Period    int    `json:"period"` // seconds
+	Period    int    `json:"period"`
 }
 
 var totpHashes = map[string]func() hash.Hash{"sha1": sha1.New, "sha256": sha256.New, "sha512": sha512.New}
 
 var base32Text = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// newTOTP makes a random secret, its base32 text and the otpauth URL for the QR code. label is never personal data.
 func newTOTP(set *AuthenticatorSettings, service string) (secret []byte, p totpParams, text, otpauth string) {
 	p = totpParams{Algorithm: set.Default, Digits: set.Digits, Period: int(set.Period.D() / time.Second)}
 	secret = make([]byte, totpHashes[p.Algorithm]().Size())
 	rand.Read(secret)
 	text = base32Text.EncodeToString(secret)
-	// Apps show a "+" as it is, so a space must be %20.
 	name := strings.ReplaceAll(url.QueryEscape(service), "+", "%20")
 	otpauth = fmt.Sprintf("otpauth://totp/%s?secret=%s&issuer=%s&algorithm=%s&digits=%d&period=%d",
 		name, text, name, strings.ToUpper(p.Algorithm), p.Digits, p.Period)
 	return secret, p, text, otpauth
 }
 
-// checkTOTP returns the matched time step. ok false: wrong, or the step is not after last.
 func checkTOTP(secret []byte, p totpParams, back, ahead int, code string, now time.Time, last int64) (step int64, ok bool) {
 	newHash := totpHashes[p.Algorithm]
 	if newHash == nil || p.Digits < 6 || p.Digits > 8 || p.Period < 1 || len(secret) == 0 {
 		return 0, false
 	}
 	current := now.Unix() / int64(p.Period)
-	for s := current - int64(back); s <= current+int64(ahead); s++ { // always all steps: the time tells nothing
+	for s := current - int64(back); s <= current+int64(ahead); s++ {
 		same := subtle.ConstantTimeCompare([]byte(totpCode(newHash, secret, s, p.Digits)), []byte(code)) == 1
 		if same && s > last {
 			step, ok = s, true
@@ -65,8 +61,6 @@ func totpCode(newHash func() hash.Hash, secret []byte, step int64, digits int) s
 	return fmt.Sprintf("%010d", n)[10-digits:]
 }
 
-// newRecoveryCodes makes n codes of 128 random bits, readable (base32 groups).
-// What is stored is the hash of cleanRecoveryCode(code).
 func newRecoveryCodes(n int) []string {
 	codes := make([]string, n)
 	for i := range codes {
@@ -78,7 +72,6 @@ func newRecoveryCodes(n int) []string {
 	return codes
 }
 
-// cleanRecoveryCode undoes spaces, dashes and lower case. "" = not a recovery code.
 func cleanRecoveryCode(typed string) string {
 	if len(typed) > 200 {
 		return ""
@@ -93,7 +86,7 @@ func cleanRecoveryCode(typed string) string {
 		return r
 	}, typed)
 	raw, err := base32Text.DecodeString(t)
-	if err != nil || len(raw) != 16 || base32Text.EncodeToString(raw) != t { // the last character has 2 unused bits
+	if err != nil || len(raw) != 16 || base32Text.EncodeToString(raw) != t {
 		return ""
 	}
 	return t

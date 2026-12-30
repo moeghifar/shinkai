@@ -18,23 +18,21 @@ import (
 
 const (
 	maxBody     = 8 << 10
-	maxStepBody = 16 << 10 // a new device lock has large keys
+	maxStepBody = 16 << 10
 
 	cookieAccess  = "__Host-shinkai"
 	cookieRefresh = "__Host-shinkai-refresh"
 )
 
-// httpGuard holds the outer rules of every call: website, client IP, body, language, crashes.
 type httpGuard struct {
 	s       *Shinkai
 	proxies []netip.Prefix
 	origins []string
-	public  string   // public_origin, in the spelling of parseOrigin
-	locales []string // the default first
+	public  string
+	locales []string
 	match   language.Matcher
 }
 
-// guard reads the settings once per handler. An entry that can't be read is never trusted.
 func (s *Shinkai) guard() *httpGuard {
 	g := &httpGuard{s: s}
 	for _, p := range s.set.TrustedProxies {
@@ -55,9 +53,6 @@ func (s *Shinkai) guard() *httpGuard {
 	return g
 }
 
-// handle wraps one call: safe headers, no crash, and the error answer. It works without xttp's error handler.
-// answerHeaders are on every answer of Shinkai, also when your app sets no security headers of its own.
-// The answers are JSON only: nothing may run, load, be framed, be kept or be read by another website.
 var answerHeaders = map[string]string{
 	fiber.HeaderCacheControl:          "no-store",
 	fiber.HeaderXContentTypeOptions:   "nosniff",
@@ -82,7 +77,6 @@ func (g *httpGuard) handle(action, failed string, call func(fiber.Ctx) error) fi
 	}
 }
 
-// safely turns a panic into the failed code. Only the type is logged: the value may hold a secret.
 func (g *httpGuard) safely(c fiber.Ctx, action, failed string, call func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -95,13 +89,11 @@ func (g *httpGuard) safely(c fiber.Ctx, action, failed string, call func() error
 	return call()
 }
 
-// refuse reports and returns an error that the handler itself decides.
 func (g *httpGuard) refuse(c fiber.Ctx, action string, e *xerr.Error, reason string) error {
 	g.s.emit(c.Context(), Event{Action: action, Result: e.Code, Reason: reason, IP: g.clientIP(c), Err: e.Err})
 	return e
 }
 
-// headerLines copies every line of a header, also empty ones. Fiber's own Get shows only the first.
 func headerLines(c fiber.Ctx, name string) (out []string) {
 	for k, v := range c.Request().Header.All() {
 		if strings.EqualFold(string(k), name) {
@@ -111,7 +103,6 @@ func headerLines(c fiber.Ctx, name string) (out []string) {
 	return out
 }
 
-// lastValue is the end of a list header: what the nearest proxy wrote.
 func lastValue(lines []string) string {
 	all := strings.Join(lines, ",")
 	return strings.TrimSpace(all[strings.LastIndexByte(all, ',')+1:])
@@ -128,8 +119,6 @@ func (g *httpGuard) peer(c fiber.Ctx) netip.Addr {
 	return plainAddr(a)
 }
 
-// clientIP reads X-Forwarded-For from the right, only as far as trusted proxies wrote it.
-// Something unreadable ends the search at the last trusted proxy.
 func (g *httpGuard) clientIP(c fiber.Ctx) string {
 	ip := g.peer(c)
 	hops := strings.Split(strings.Join(headerLines(c, fiber.HeaderXForwardedFor), ","), ",")
@@ -137,7 +126,7 @@ func (g *httpGuard) clientIP(c fiber.Ctx) string {
 		hop := strings.TrimSpace(hops[i])
 		a, err := netip.ParseAddr(hop)
 		if err != nil {
-			ap, err := netip.ParseAddrPort(hop) // some proxies add the port
+			ap, err := netip.ParseAddrPort(hop)
 			if err != nil {
 				break
 			}
@@ -148,7 +137,6 @@ func (g *httpGuard) clientIP(c fiber.Ctx) string {
 	return ip.String()
 }
 
-// parseOrigin accepts only scheme://host[:port] and gives it in one spelling, without the default port.
 func parseOrigin(s string) (string, bool) {
 	if strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return "", false
@@ -169,8 +157,6 @@ func parseOrigin(s string) (string, bool) {
 	return u.Scheme + "://" + host, true
 }
 
-// ownOrigin is how the browser sees this server: public_origin, and nothing of the request then.
-// Without it the Host header, and the forwarded headers only from a trusted proxy.
 func (g *httpGuard) ownOrigin(c fiber.Ctx) (string, bool) {
 	if g.public != "" {
 		return g.public, true
@@ -190,8 +176,6 @@ func (g *httpGuard) ownOrigin(c fiber.Ctx) (string, bool) {
 	return parseOrigin(scheme + "://" + host)
 }
 
-// origin decides what the caller can be. web: Origin is there and allowed. Neither web nor ok: refused.
-// Without Origin only an app is possible, and an app never sends Sec-Fetch-Site.
 func (g *httpGuard) origin(c fiber.Ctx) (web, ok bool) {
 	lines := headerLines(c, fiber.HeaderOrigin)
 	if len(lines) == 0 {
@@ -209,7 +193,6 @@ func (g *httpGuard) origin(c fiber.Ctx) (web, ok bool) {
 	return ok, ok
 }
 
-// body returns a copy: Fiber uses the buffer again after the handler.
 func (g *httpGuard) body(c fiber.Ctx, limit int) ([]byte, error) {
 	kind, param, more := strings.Cut(strings.ToLower(strings.Join(headerLines(c, fiber.HeaderContentType), ",")), ";")
 	param = strings.TrimSpace(param)
@@ -224,7 +207,7 @@ func (g *httpGuard) body(c fiber.Ctx, limit int) ([]byte, error) {
 		return nil, errLarge
 	}
 	var b []byte
-	if r := c.Request().BodyStream(); r != nil { // the app uses StreamRequestBody
+	if r := c.Request().BodyStream(); r != nil {
 		var err error
 		if b, err = io.ReadAll(io.LimitReader(r, int64(limit)+1)); err != nil {
 			return nil, errors.New("body can't be read")
@@ -238,7 +221,6 @@ func (g *httpGuard) body(c fiber.Ctx, limit int) ([]byte, error) {
 	return bytes.Clone(b), nil
 }
 
-// readCall reads a signed call. The JSON is decoded later, from the bytes that the device signed.
 func (g *httpGuard) readCall(c fiber.Ctx, action string, limit int) (SignedCall, error) {
 	web, ok := g.origin(c)
 	if !ok {
@@ -255,8 +237,6 @@ func (g *httpGuard) readCall(c fiber.Ctx, action string, limit int) (SignedCall,
 	return SignedCall{IP: g.clientIP(c), Body: b, Signature: strings.Join(sig, ""), Web: web}, nil
 }
 
-// readToken takes the access token from the cookie or from Authorization: Bearer, never from both.
-// "" without an error: there is none.
 func (g *httpGuard) readToken(c fiber.Ctx) (token string, fromCookie bool, err error) {
 	found := 0
 	for k, v := range c.Request().Header.Cookies() {
@@ -269,7 +249,6 @@ func (g *httpGuard) readToken(c fiber.Ctx) (token string, fromCookie bool, err e
 	if len(auth) > 1 {
 		found = 2
 	} else if len(auth) == 1 {
-		// Another scheme, such as Basic in front of a test site, isn't ours.
 		if scheme, t, _ := strings.Cut(strings.TrimSpace(auth[0]), " "); strings.EqualFold(scheme, "Bearer") {
 			token, fromCookie = strings.TrimSpace(t), false
 			found++

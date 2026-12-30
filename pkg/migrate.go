@@ -13,9 +13,8 @@ import (
 //go:embed shinkai_bootstrap.sql
 var bootstrapSQL string
 
-const schemaVersion = 1 // the version that bootstrapSQL installs
+const schemaVersion = 1
 
-// Keys of the advisory locks: "shinkai" in ASCII and a number.
 const (
 	lockMigrate int64 = 0x7368696e6b616901
 	lockKeys    int64 = 0x7368696e6b616902
@@ -49,7 +48,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		switch {
 		case version > schemaVersion:
 			return fmt.Errorf("shinkai: the database has schema version %d, this program knows only %d: update the program", version, schemaVersion)
-		case version < schemaVersion: // numbered files start with version 2
+		case version < schemaVersion:
 			return errors.New("shinkai: shinkai_migrations exists but names no installed version")
 		}
 		return nil

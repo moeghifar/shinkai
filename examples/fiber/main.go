@@ -33,18 +33,18 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	sk, err := shinkai.New(ctx, shinkai.Config{Store: shinkai.PGX(pool), MasterKey: key}) // default settings: email and password
+	sk, err := shinkai.New(ctx, shinkai.Config{Store: shinkai.PGX(pool), MasterKey: key})
 	if err != nil {
 		log.Fatal(err)
 	}
-	go func() { // sends codes and cleans up
+	go func() {
 		if err := sk.Run(ctx); err != nil && ctx.Err() == nil {
 			log.Fatal(err)
 		}
 	}()
 
 	app := fiber.New(fiber.Config{
-		BodyLimit:    17 << 10, // Shinkai needs at most 16 KiB
+		BodyLimit:    17 << 10,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  2 * time.Minute,

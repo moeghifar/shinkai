@@ -14,6 +14,7 @@ import (
 // Accounts are Go functions for your own signup and admin pages. Your code must check who may call them.
 type Accounts struct{ s *Shinkai }
 
+// AccountOption changes how Create makes an account.
 type AccountOption func(*accountOptions)
 type accountOptions struct {
 	verified     []string
@@ -26,15 +27,21 @@ type accountOptions struct {
 func WithVerified(fields ...string) AccountOption {
 	return func(o *accountOptions) { o.verified = fields }
 }
-func WithPassword(p string) AccountOption     { return func(o *accountOptions) { o.password = Secret(p) } }
-func WithPasswordHash(h string) AccountOption { return func(o *accountOptions) { o.passwordHash = h } } // import
-func WithLocale(l string) AccountOption       { return func(o *accountOptions) { o.locale = l } }
+
+// WithPassword sets the password, checked against the password rules.
+func WithPassword(p string) AccountOption { return func(o *accountOptions) { o.password = Secret(p) } }
+
+// WithPasswordHash takes over a hash from another system, in a form Shinkai can read.
+func WithPasswordHash(h string) AccountOption { return func(o *accountOptions) { o.passwordHash = h } }
+
+// WithLocale sets the language of the messages to this person.
+func WithLocale(l string) AccountOption { return func(o *accountOptions) { o.locale = l } }
 
 // Create adds a person. values follow identity.schema. An email or phone works for login only
 // when it is proven: see WithVerified.
 func (a *Accounts) Create(ctx context.Context, values map[string]any, opts ...AccountOption) (uuid.UUID, error) {
 	s, id := a.s, uuid.Must(uuid.NewV7())
-	n, err := s.newAccount(ctx, id, values, opts) // hashing takes time: not inside the transaction
+	n, err := s.newAccount(ctx, id, values, opts)
 	err = a.change(ctx, id, "create", func(tx Store) error {
 		if err != nil {
 			return err
@@ -90,10 +97,10 @@ func (s *Shinkai) newAccount(ctx context.Context, id uuid.UUID, values map[strin
 		start := time.Now()
 		if _, _, err := s.hash.verify(ctx, who{}, "", enc); IsCode(err, CodeBusy) {
 			return n, err
-		} else if err != nil { // a form we can't read
+		} else if err != nil {
 			return n, fail(CodeAccountInvalid, err)
 		}
-		if time.Since(start) > s.set.Login.MinAnswerTime.D()/3 { // several at once wait for each other
+		if time.Since(start) > s.set.Login.MinAnswerTime.D()/3 {
 			s.log.WarnContext(ctx, "shinkai: this imported password form is slow for this login.min_answer_time: until the first login, answer times can show that the address has an account")
 		}
 	}
@@ -187,7 +194,6 @@ func (a *Accounts) ResetMFA(ctx context.Context, id uuid.UUID) error {
 	})
 }
 
-// change runs one function of this page in a transaction, with one event.
 func (a *Accounts) change(ctx context.Context, id uuid.UUID, reason string, fn func(Store) error) error {
 	ev := Event{Action: "account", Reason: reason, Result: "ok", AccountID: id}
 	err := a.s.store.Tx(ctx, fn)
@@ -209,7 +215,6 @@ func (a *Accounts) change(ctx context.Context, id uuid.UUID, reason string, fn f
 	return err
 }
 
-// values opens all values of a person.
 func (s *Shinkai) values(ctx context.Context, st Store, id uuid.UUID) (map[string]any, error) {
 	data, err := st.Identity(ctx, id)
 	if err != nil {
@@ -230,7 +235,6 @@ func (s *Shinkai) values(ctx context.Context, st Store, id uuid.UUID) (map[strin
 	return out, nil
 }
 
-// texts are all text values, at any depth: a new password or PIN must not contain them.
 func texts(v any) (out []string) {
 	switch x := v.(type) {
 	case string:

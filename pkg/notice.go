@@ -10,11 +10,8 @@ import (
 	"time"
 )
 
-// fixedWord keeps text that a person typed out of our mails, whatever a caller does.
 var fixedWord = regexp.MustCompile(`^[A-Za-z0-9_:.-]{1,64}$`)
 
-// notice queues a security notice in the transaction of the change. No verified email or switched off: only an event.
-// detail is a fixed word: a method, web, mobile, oidc:google.
 func (m *messenger) notice(ctx context.Context, tx Store, ev *Event, a *Account, name, detail string) error {
 	skip := func(why string) error {
 		ev.after = append(ev.after, Event{Action: "notice", Method: name, Result: "skipped", Reason: why, AccountID: a.ID})
@@ -46,7 +43,7 @@ func (m *messenger) notice(ctx context.Context, tx Store, ev *Event, a *Account,
 		return fmt.Errorf("decrypt the address for a notice: %w", err)
 	}
 	var address string
-	if json.Unmarshal(plain, &address) != nil || address == "" { // the error of json could show a part of the value
+	if json.Unmarshal(plain, &address) != nil || address == "" {
 		return errors.New("the address for a notice is not a JSON text")
 	}
 	sealed, keyID, err := m.s.keys.seal("shinkai_notices", "address", hex.EncodeToString(lookup), []byte(address))
@@ -60,7 +57,6 @@ func (m *messenger) notice(ctx context.Context, tx Store, ev *Event, a *Account,
 		Locale: m.locale(a.Locale), Detail: detail, RepeatAfter: set.RepeatAfter.D(), PerDay: set.PerDay})
 }
 
-// sendNotice sends one claimed notice and writes the result.
 func (m *messenger) sendNotice(ctx context.Context, j *NoticeJob) error {
 	set := m.s.set.Notices
 	e := Event{Action: "notice", Method: j.Name, AccountID: j.AccountID}
@@ -110,7 +106,7 @@ func (m *messenger) sendNotice(ctx context.Context, j *NoticeJob) error {
 	if first := m.s.set.Delivery.Queue.RetryAfter; j.SendTries <= len(first) {
 		next = first[max(j.SendTries, 1)-1].D()
 	}
-	age := j.NextAt.Sub(j.FirstAt) - m.s.set.Delivery.Queue.Lease.D() // by the clock of the database
+	age := j.NextAt.Sub(j.FirstAt) - m.s.set.Delivery.Queue.Lease.D()
 	if permanent || age+next > set.TTL.D() {
 		return giveUp(kind, err)
 	}

@@ -39,6 +39,7 @@ type Settings struct {
 	Log            LogSettings                  `json:"log"`
 }
 
+// IdentitySettings says what a person is known by: the fields to log in with, and the shape of the data.
 type IdentitySettings struct {
 	Identifiers []Identifier    `json:"identifiers"`
 	Schema      json.RawMessage `json:"schema"`
@@ -51,12 +52,14 @@ type Identifier struct {
 	Country string `json:"country,omitempty"`
 }
 
+// LoginSettings holds the ways to log in and how long a started login lives.
 type LoginSettings struct {
 	Options       []LoginOption `json:"options"`
 	TicketTTL     Duration      `json:"ticket_ttl"`
 	MinAnswerTime Duration      `json:"min_answer_time"`
 }
 
+// LoginOption is one way to log in: its steps, in order.
 type LoginOption struct {
 	Steps        []string `json:"steps"`
 	MFA          string   `json:"mfa,omitempty"`           // "" = mfa.mode, optional, required
@@ -76,6 +79,7 @@ type MethodSettings struct {
 	OIDC          map[string]*OIDCSettings `json:"oidc"`
 }
 
+// PasswordSettings are the rules for passwords and for wrong tries.
 type PasswordSettings struct {
 	MinLen      int          `json:"min_len"`
 	MaxLen      int          `json:"max_len"`
@@ -86,6 +90,7 @@ type PasswordSettings struct {
 	Throttle    Throttle     `json:"throttle"`
 }
 
+// HashSettings chooses how passwords and PINs are hashed.
 type HashSettings struct {
 	Algorithm  string `json:"algorithm"`            // pbkdf2-sha256, pbkdf2-sha384, scrypt
 	Iterations int    `json:"iterations,omitempty"` // pbkdf2
@@ -103,11 +108,13 @@ type Throttle struct {
 	LockAfter     int        `json:"lock_after"` // wrong tries in a row until the method is locked. 0 = never
 }
 
+// Final says what happens after the last delay of a Throttle.
 type Final struct {
 	Action string   `json:"action"` // wait, lock
 	Wait   Duration `json:"wait,omitempty"`
 }
 
+// OTPSettings are the rules for codes by email or phone.
 type OTPSettings struct {
 	Channels     []string   `json:"channels,omitempty"` // phone only
 	Digits       int        `json:"digits"`
@@ -118,6 +125,7 @@ type OTPSettings struct {
 	Throttle     Throttle   `json:"throttle"`
 }
 
+// AuthenticatorSettings are the rules for codes of an authenticator app.
 type AuthenticatorSettings struct {
 	Kind       string   `json:"kind"` // totp
 	Algorithms []string `json:"algorithms"`
@@ -131,26 +139,31 @@ type AuthenticatorSettings struct {
 	Throttle Throttle `json:"throttle"`
 }
 
+// PasskeySettings is not built yet.
 type PasskeySettings struct {
 	RPID    string   `json:"rp_id"`
 	Origins []string `json:"origins"`
 }
 
+// DeviceLockSettings is not built yet.
 type DeviceLockSettings struct {
 	Algorithms []string `json:"algorithms"`
 }
 
+// RecoverySettings are the rules for recovery codes.
 type RecoverySettings struct {
 	Count    int      `json:"count"`
 	Throttle Throttle `json:"throttle"`
 }
 
+// PINSettings are the rules for the PIN.
 type PINSettings struct {
 	MinLength int      `json:"min_length"`
 	MaxLength int      `json:"max_length"`
 	Throttle  Throttle `json:"throttle"`
 }
 
+// OIDCSettings is not built yet.
 type OIDCSettings struct {
 	Issuer              string            `json:"issuer"`
 	ClientID            string            `json:"client_id"`
@@ -164,6 +177,7 @@ type OIDCSettings struct {
 	Fill                map[string]string `json:"fill"`
 }
 
+// MFASettings says whether a second step is needed, and which methods count.
 type MFASettings struct {
 	Mode      string             `json:"mode"` // off, optional, required
 	Methods   []string           `json:"methods"`
@@ -171,12 +185,14 @@ type MFASettings struct {
 	Migration *MigrationSettings `json:"migration"`
 }
 
+// MigrationSettings gives older accounts time to add a second step.
 type MigrationSettings struct {
 	Since       string `json:"since"` // 2027-01-15
 	GraceDays   int    `json:"grace_days"`
 	GraceLogins int    `json:"grace_logins"`
 }
 
+// SessionSettings says how long a session lives and how many devices may hold one.
 type SessionSettings struct {
 	AccessTTL       Duration       `json:"access_ttl"`
 	MaxAge          Duration       `json:"max_age"`
@@ -192,6 +208,7 @@ type CacheSettings struct {
 	SessionMax int      `json:"session_max"`
 }
 
+// RateLimitSettings are the limits per IP address.
 type RateLimitSettings struct {
 	LoginPerIP              Rate `json:"login_per_ip"`
 	LoginFailuresPerIP      Rate `json:"login_failures_per_ip"`
@@ -200,6 +217,7 @@ type RateLimitSettings struct {
 	CodesPerIP              Rate `json:"codes_per_ip"`
 }
 
+// DeliverySettings says how messages are sent.
 type DeliverySettings struct {
 	Email        *EmailSettings `json:"email"`
 	SMS          *APISettings   `json:"sms"`
@@ -208,6 +226,7 @@ type DeliverySettings struct {
 	TemplatesDir string         `json:"templates_dir"`
 }
 
+// EmailSettings is the SMTP server for email.
 type EmailSettings struct {
 	From           string   `json:"from"`
 	Type           string   `json:"type"` // smtp
@@ -220,6 +239,7 @@ type EmailSettings struct {
 	SendTimeout    Duration `json:"send_timeout"`
 }
 
+// APISettings is an HTTP API that sends SMS or WhatsApp messages.
 type APISettings struct {
 	Type        string            `json:"type"` // api
 	URL         string            `json:"url"`
@@ -228,6 +248,7 @@ type APISettings struct {
 	SendTimeout Duration          `json:"send_timeout"`
 }
 
+// QueueSettings says how the waiting messages are worked off.
 type QueueSettings struct {
 	Workers      int        `json:"workers"`
 	RetryAfter   []Duration `json:"retry_after"`
@@ -235,6 +256,7 @@ type QueueSettings struct {
 	MaxPerMinute int        `json:"max_per_minute"`
 }
 
+// NoticeSettings chooses the notices a person gets by email.
 type NoticeSettings struct {
 	Send        map[string]bool `json:"send"`
 	RepeatAfter Duration        `json:"repeat_after"`
@@ -243,16 +265,19 @@ type NoticeSettings struct {
 	Help        string          `json:"help"`
 }
 
+// I18nSettings chooses the languages of messages and errors.
 type I18nSettings struct {
 	Default string   `json:"default"`
 	Locales []string `json:"locales"`
 }
 
+// ShowSettings says how much an error tells the client.
 type ShowSettings struct {
 	Response bool `json:"response"`
 	Log      bool `json:"log"`
 }
 
+// LogSettings says how much the log tells.
 type LogSettings struct {
 	Level  string `json:"level"`
 	Format string `json:"format"`
@@ -261,6 +286,7 @@ type LogSettings struct {
 // Duration is written like "10m" in JSON.
 type Duration time.Duration
 
+// D returns d as a time.Duration.
 func (d Duration) D() time.Duration { return time.Duration(d) }
 
 func (d Duration) MarshalText() ([]byte, error) { return []byte(time.Duration(d).String()), nil }
@@ -310,7 +336,6 @@ func DefaultSettings() *Settings {
 	return s
 }
 
-// allDefaults also holds the defaults of the blocks that are off until the file has them.
 func allDefaults() *Settings {
 	const s, m, h = Duration(time.Second), Duration(time.Minute), Duration(time.Hour)
 	wrongTries := func(n int, reset Duration, delays ...Duration) Throttle {
@@ -366,7 +391,7 @@ func allDefaults() *Settings {
 // ParseSettings reads the config file on top of the defaults. A list in the file replaces the default list;
 // notices.send and session.max_devices keep the default of every key that the file doesn't name.
 func ParseSettings(b []byte) (*Settings, error) {
-	s, seen := allDefaults(), &Settings{} // seen shows which blocks the file has
+	s, seen := allDefaults(), &Settings{}
 	for _, v := range []*Settings{s, seen} {
 		if err := strictJSON(b, v); err != nil {
 			if e, ok := errors.AsType[*badJSON](err); ok && e.path != "" {
@@ -390,7 +415,6 @@ func ParseSettings(b []byte) (*Settings, error) {
 	if s.MFA.Methods == nil && m.Authenticator != nil {
 		s.MFA.Methods = []string{MethodAuthenticator}
 	}
-	// the first MFA method always comes with recovery codes, so they are set up with it
 	if len(s.MFA.Methods) == 0 {
 		dropUnseen(&m.RecoveryCodes, seen.Methods.RecoveryCodes)
 	} else if m.RecoveryCodes == nil {
@@ -410,12 +434,11 @@ func dropUnseen[T any](have **T, seen *T) {
 }
 
 var (
-	settingLocaleRE = regexp.MustCompile(`\A[a-z]{2,3}(-[A-Za-z0-9]{2,8})*\z`) // also a file name of the templates
+	settingLocaleRE = regexp.MustCompile(`\A[a-z]{2,3}(-[A-Za-z0-9]{2,8})*\z`)
 	settingOriginRE = regexp.MustCompile(`\A(https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?|http://(localhost|127\.0\.0\.1|\[::1\]))(:[1-9][0-9]{0,4})?\z`)
 	settingHeaderRE = regexp.MustCompile(`\A[A-Za-z0-9-]+\z`)
 )
 
-// settingsCheck collects every problem, so that a config is corrected in one go.
 type settingsCheck struct{ errs []error }
 
 func (c *settingsCheck) bad(path, format string, a ...any) {
@@ -428,7 +451,6 @@ func (c *settingsCheck) oneOf(path, v string, allowed ...string) {
 	}
 }
 
-// list: at least one, each allowed and only once.
 func (c *settingsCheck) list(path string, l []string, allowed ...string) {
 	if len(l) == 0 {
 		c.bad(path, "at least one is needed")
@@ -454,11 +476,10 @@ func settingHasBreak(s string) bool {
 
 type settingRange struct {
 	path     string
-	v        any // int or Duration
+	v        any
 	min, max any
 }
 
-// numbers is the table of all smallest and largest values.
 func (s *Settings) numbers() []settingRange {
 	const sec, min, hour, day = Duration(time.Second), Duration(time.Minute), Duration(time.Hour), Duration(24 * time.Hour)
 	t := []settingRange{
@@ -549,7 +570,6 @@ func (s *Settings) numbers() []settingRange {
 	return t
 }
 
-// The blocks that share one form, with their path. Only those that are set.
 type (
 	pathRate struct {
 		path string
@@ -616,8 +636,6 @@ func (s *Settings) apis() (l []pathAPI) {
 	return l
 }
 
-// check refuses a bad config with the name of the setting. The warnings are allowed but weaker.
-// It can't see the senders, the templates and the real time of a hash: New checks those.
 func (s *Settings) check() (warnings []string, err error) {
 	c := &settingsCheck{}
 	warn := func(path, text string) { warnings = append(warnings, "settings: "+path+": "+text) }
@@ -657,7 +675,6 @@ func (s *Settings) check() (warnings []string, err error) {
 	if ttl := s.Cache.SessionTTL; ttl > 0 {
 		warn("cache.session_ttl", fmt.Sprintf("a session ended on another server, by a command or with SQL works up to %v longer here", ttl.D()))
 	}
-	// Allowed, but weaker than NIST SP 800-63B-4 and OWASP ASVS 5 ask for.
 	if s.Session.AAL2MaxAge.D() > 24*time.Hour {
 		warn("session.aal2_max_age", "longer than 24h: NIST asks for a new MFA proof at least once a day")
 	}
@@ -717,7 +734,7 @@ func (s *Settings) check() (warnings []string, err error) {
 		if a, e := netip.ParseAddr(p); e == nil && a.Zone() == "" {
 			n, err = netip.PrefixFrom(a, a.BitLen()), nil
 		}
-		if err != nil || n.Bits() < 7 || n.Addr().Is4In6() { // two halves would believe everybody
+		if err != nil || n.Bits() < 7 || n.Addr().Is4In6() {
 			c.bad(fmt.Sprintf("trusted_proxies[%d]", i), "must be an IP or a network such as 10.0.0.0/8")
 		}
 	}
@@ -905,7 +922,6 @@ func (s *Settings) checkLogin(c *settingsCheck, warn func(path, text string)) {
 
 func (s *Settings) checkDelivery(c *settingsCheck, warn func(path, text string)) {
 	d := s.Delivery
-	// All tries of one message must end before the next one can be asked for.
 	fits := func(o *OTPSettings, path, sender string, timeout Duration) {
 		all := timeout * Duration(len(d.Queue.RetryAfter)+1)
 		for _, p := range d.Queue.RetryAfter {

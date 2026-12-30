@@ -39,13 +39,11 @@ func (l *Login) Step(ctx context.Context, c SignedCall) (*LoginResult, error) {
 	})
 }
 
-// taken is a counted try that turned out right.
 type taken struct {
 	counter
 	n int
 }
 
-// proof is a correct answer that is not used up yet. use does that in the transaction of the login.
 type proof struct {
 	method string
 	action string
@@ -53,7 +51,6 @@ type proof struct {
 	use    func(tx Store, a *Account, r *result) error
 }
 
-// result is what a step adds to the final answer.
 type result struct{ codes []Secret }
 
 var errUsed = errors.New("used by another request")
@@ -79,7 +76,7 @@ func (l *Login) code(ctx context.Context, ev *Event, t *ticket) (*proof, error) 
 	s, m := l.s, t.body.Method
 	if len(t.row.Lookup) == 0 {
 		ev.Reason = "no_code"
-		return nil, fail(CodeCodeInvalid, nil) // no code was asked for
+		return nil, fail(CodeCodeInvalid, nil)
 	}
 	c := s.counter(m, t.row.Lookup, t.acc, t.dev)
 	try, err := s.msg.check(ctx, t.row, m, s.purpose(t.row, m), t.body.Code, c)
@@ -89,7 +86,7 @@ func (l *Login) code(ctx context.Context, ev *Event, t *ticket) (*proof, error) 
 		}
 		return nil, err
 	}
-	if t.acc == nil || len(t.row.Done) == 0 && !current(t.acc, t.row) { // looks like a wrong code
+	if t.acc == nil || len(t.row.Done) == 0 && !current(t.acc, t.row) {
 		ev.Reason = "account_changed"
 		return nil, fail(CodeCodeInvalid, nil)
 	}
@@ -98,7 +95,7 @@ func (l *Login) code(ctx context.Context, ev *Event, t *ticket) (*proof, error) 
 			return err
 		}
 		if len(t.row.Done) == 0 && !t.acc.KnownDevice {
-			return nil // lane open: a shorter wait would show that the address has an account
+			return nil
 		}
 		set := s.set.Methods.EmailOTP
 		if m == MethodPhoneOTP {
@@ -139,8 +136,7 @@ func (l *Login) pin(ctx context.Context, ev *Event, t *ticket) (*proof, error) {
 	if try.Tries%round != 0 && try.Tries <= len(c.rule.Delays) {
 		return nil, fail(CodePINInvalid, nil)
 	}
-	// The round is over: this login ends, and the person hears about it. Sessions stay.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout) // a client that hangs up can't stop it
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer cancel()
 	if err := s.store.Tx(ctx, func(tx Store) error {
 		if _, err := tx.DeleteLogin(ctx, t.row.TicketHash); err != nil {
@@ -179,7 +175,6 @@ func (l *Login) newPIN(ctx context.Context, ev *Event, t *ticket) (*proof, error
 	}}, nil
 }
 
-// second counts a try of an MFA method and runs the check. A block that starts here is told by mail.
 func (l *Login) second(ctx context.Context, ev *Event, t *ticket, check func() (bool, error)) (*taken, error) {
 	s := l.s
 	c := s.counter(t.body.Method, nil, t.acc, t.dev)
@@ -207,7 +202,6 @@ func (l *Login) second(ctx context.Context, ev *Event, t *ticket, check func() (
 	return nil, fail(CodeMFAInvalid, nil)
 }
 
-// factorOwner binds a secret to its row and its account.
 func factorOwner(f *Factor) string { return f.AccountID.String() + "/" + f.ID.String() }
 
 func (s *Shinkai) totp(f *Factor, code string) (int64, bool, error) {
@@ -274,7 +268,7 @@ func (l *Login) newAuthenticator(ctx context.Context, ev *Event, t *ticket) (*pr
 			return false, err
 		}
 		if f.AccountID != t.acc.ID || f.Status != "pending" {
-			return false, fail(CodeExpired, nil) // the same code sent twice: the other request was first
+			return false, fail(CodeExpired, nil)
 		}
 		step, ok, err = s.totp(f, t.body.Code)
 		return ok, err
@@ -307,7 +301,6 @@ func (s *Shinkai) recoveryHash(id uuid.UUID, code string) []byte {
 func (l *Login) recovery(ctx context.Context, ev *Event, t *ticket) (*proof, error) {
 	s := l.s
 	h := s.recoveryHash(t.acc.ID, t.body.Code)
-	// The code is used up together with the step. Only a rolled back use tells whether it is right.
 	try, err := l.second(ctx, ev, t, func() (ok bool, err error) {
 		if cleanRecoveryCode(t.body.Code) == "" {
 			return false, nil
@@ -334,8 +327,6 @@ func (l *Login) recovery(ctx context.Context, ev *Event, t *ticket) (*proof, err
 	}}, nil
 }
 
-// next notes a correct step and decides under the locks what follows: one more step, or the session.
-// r without a ticket hash is a password login that has no row yet; its step is already in r.Done.
 func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, try *taken, p *proof) (*LoginResult, error) {
 	s, first := l.s, r.TicketHash == nil
 	var out *LoginResult
@@ -366,7 +357,6 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 		var res result
 		done := slices.Clone(row.Done)
 		if p != nil {
-			// Two requests can prove two steps at once, or the account got a method meanwhile: ask again.
 			if act, methods := s.needs(row, a); act != p.action || !slices.Contains(methods, p.method) {
 				return fail(CodeExpired, nil)
 			}
@@ -374,13 +364,13 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 				if err := p.use(tx, a, &res); err != nil {
 					return err
 				}
-				if a, err = tx.AccountByID(ctx, a.ID, dev); err != nil { // adding a method raised login_version
+				if a, err = tx.AccountByID(ctx, a.ID, dev); err != nil {
 					return err
 				}
 			}
 			done = append(done, p.method)
 		}
-		if try != nil { // only this try; clear decides about the others
+		if try != nil {
 			if err := tx.TakeBack(ctx, try.kind, try.hash, try.n); err != nil {
 				return err
 			}
@@ -422,14 +412,14 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 		}
 		left := seconds(ttl)
 		if len(res.codes) > 0 {
-			return errors.New("recovery codes before the end of the login") // MFA is always the last thing added
+			return errors.New("recovery codes before the end of the login")
 		}
 		out = &LoginResult{Missing: &Missing{Ticket: ticket, ExpiresIn: left, Next: Next{act, methods}}}
 		return nil
 	})
 	if err != nil {
-		ev.after = nil                                      // rolled back
-		if try != nil && IsCode(err, CodeStepUnavailable) { // the try was right all the same
+		ev.after = nil
+		if try != nil && IsCode(err, CodeStepUnavailable) {
 			err = errors.Join(err, s.store.TakeBack(ctx, try.kind, try.hash, try.n))
 		}
 		return nil, err

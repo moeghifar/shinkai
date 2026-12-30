@@ -25,7 +25,6 @@ import (
 // These answers come from xttp and not from Shinkai, so they have codes such as HTTP-429: its limit, too large bodies
 // above BodyLimit, unknown paths, and 415 with StrictContentType.
 func (s *Shinkai) Mount(api *xttp.API) {
-	// Only for the document. The handlers read the headers and the signed bytes themselves.
 	type Signed struct {
 		Origin    string `header:"Origin" doc:"Needed for web: the own host or one of trusted_origins. Refused for mobile."`
 		Signature string `header:"Device-Signature" doc:"Always needed. ECDSA P-256 with SHA-256 over 2 lines: the name of the call (shinkai/v1/login for the first step, then shinkai/v1/login/step and so on), and the SHA-256 of the body exactly as sent, as base64url."`
@@ -80,12 +79,14 @@ func (s *Shinkai) Mount(api *xttp.API) {
 	)
 }
 
+// OptionsHandler answers GET /login/options.
 func (s *Shinkai) OptionsHandler() fiber.Handler {
 	return s.guard().handle("login", CodeFailed, func(c fiber.Ctx) error {
 		return writeOptions(c, s.Login.Options())
 	})
 }
 
+// LoginHandler answers POST /login, the first step.
 func (s *Shinkai) LoginHandler() fiber.Handler {
 	g := s.guard()
 	return g.handle("login", CodeFailed, func(c fiber.Ctx) error {
@@ -101,6 +102,7 @@ func (s *Shinkai) LoginHandler() fiber.Handler {
 	})
 }
 
+// ChallengeHandler answers POST /login/challenge: send a code.
 func (s *Shinkai) ChallengeHandler() fiber.Handler {
 	g := s.guard()
 	return g.handle("challenge", CodeFailed, func(c fiber.Ctx) error {
@@ -119,6 +121,7 @@ func (s *Shinkai) ChallengeHandler() fiber.Handler {
 	})
 }
 
+// StepHandler answers POST /login/step.
 func (s *Shinkai) StepHandler() fiber.Handler {
 	g := s.guard()
 	return g.handle("step", CodeFailed, func(c fiber.Ctx) error {
@@ -134,6 +137,7 @@ func (s *Shinkai) StepHandler() fiber.Handler {
 	})
 }
 
+// SetupHandler answers POST /login/setup: start adding a PIN or MFA method.
 func (s *Shinkai) SetupHandler() fiber.Handler {
 	g := s.guard()
 	return g.handle("setup", CodeFailed, func(c fiber.Ctx) error {
@@ -149,6 +153,7 @@ func (s *Shinkai) SetupHandler() fiber.Handler {
 	})
 }
 
+// SessionHandler answers GET /session.
 func (s *Shinkai) SessionHandler() fiber.Handler { return s.sessionHandler(s.Session.Check) }
 
 type sessionCheck func(ctx context.Context, token string) (*SessionInfo, error)
@@ -164,6 +169,7 @@ func (s *Shinkai) sessionHandler(check sessionCheck) fiber.Handler {
 	})
 }
 
+// SessionOption changes what RequireSession asks for.
 type SessionOption func(*sessionOptions)
 type sessionOptions struct{ aal int }
 
@@ -197,7 +203,7 @@ func (s *Shinkai) requireSession(check sessionCheck, opts ...SessionOption) fibe
 			return g.writeError(c, err, CodeSessionFailed)
 		}
 		c.Locals(sessionKey{}, info)
-		return c.Next() // outside safely: a crash in your page is yours
+		return c.Next()
 	}
 }
 
@@ -207,18 +213,17 @@ func SessionFrom(c fiber.Ctx) (*SessionInfo, bool) {
 	return info, ok && info != nil
 }
 
-// session finds the token and asks who it is. info is never nil without an error.
 func (g *httpGuard) session(c fiber.Ctx, check sessionCheck, protect bool) (*SessionInfo, error) {
 	token, fromCookie, err := g.readToken(c)
 	if err != nil {
 		return nil, err
 	}
 	if token == "" {
-		return nil, fail(CodeSessionInvalid, nil) // no event: every visitor who isn't signed in
+		return nil, fail(CodeSessionInvalid, nil)
 	}
 	if protect && fromCookie {
 		reading := c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead || c.Method() == fiber.MethodOptions
-		if !reading || c.Get(fiber.HeaderUpgrade) != "" { // a WebSocket starts as a GET, also from other websites
+		if !reading || c.Get(fiber.HeaderUpgrade) != "" {
 			if web, _ := g.origin(c); !web {
 				return nil, g.refuse(c, "session", fail(CodeOriginForbidden, nil), "origin")
 			}
@@ -247,7 +252,6 @@ func writeJSON(c fiber.Ctx, status int, v any) error {
 	return c.Status(status).Send(b)
 }
 
-// optionsBody always has all three lists, as openapi.yaml says.
 type optionsBody struct {
 	FirstSteps    []string `json:"first_steps"`
 	Identifiers   []string `json:"identifiers"`
@@ -271,8 +275,6 @@ func writeSetup(c fiber.Ctx, res *SetupResult) error {
 	return writeJSON(c, fiber.StatusAccepted, res)
 }
 
-// writeLogin puts the tokens where they belong: web only in cookies, mobile only in the body.
-// web is what the request was allowed to be; another device type is never answered.
 func writeLogin(c fiber.Ctx, res *LoginResult, web bool) error {
 	if res == nil || (res.SignedIn == nil) == (res.Missing == nil) {
 		return errNoResult
@@ -311,10 +313,8 @@ func setCookie(c fiber.Ctx, name, value string, end time.Time, sameSite string) 
 		fmt.Sprintf("%s=%s; Max-Age=%d; Path=/; HttpOnly; Secure; SameSite=%s", name, value, age, sameSite))
 }
 
-// writeError answers with one JSON:API error. Only our own codes go out, with status and title from our tables;
-// everything else becomes failed, so internal text can't get out.
 func (g *httpGuard) writeError(c fiber.Ctx, err error, failed string) error {
-	if err == errNoResult { // our mistake, and nobody else has reported it
+	if err == errNoResult {
 		g.s.log.ErrorContext(c.Context(), errNoResult.Error())
 	}
 	var e *xerr.Error
@@ -334,7 +334,7 @@ func (g *httpGuard) writeError(c fiber.Ctx, err error, failed string) error {
 		Meta:   e.Meta,
 	}}})
 	if err != nil {
-		return g.writeError(c, nil, failed) // meta that isn't JSON
+		return g.writeError(c, nil, failed)
 	}
 	c.Set(fiber.HeaderContentType, xttp.MIMEJSONAPI)
 	return c.Status(status).Send(b)

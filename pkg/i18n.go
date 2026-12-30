@@ -7,7 +7,6 @@ import (
 	"golang.org/x/text/language"
 )
 
-// errorTitles are the built-in translations of errorTable, by base language. English is errorTable itself.
 var errorTitles = map[string]map[string]string{
 	"id": {
 		CodeValidation:      "Data yang dikirim tidak valid",
@@ -35,7 +34,6 @@ var errorTitles = map[string]map[string]string{
 	},
 }
 
-// localeMatcher puts the default first: the matcher falls back to it.
 func localeMatcher(set I18nSettings) ([]string, language.Matcher) {
 	var names []string
 	var tags []language.Tag
@@ -50,10 +48,9 @@ func localeMatcher(set I18nSettings) ([]string, language.Matcher) {
 	return names, language.NewMatcher(tags)
 }
 
-// locale picks one of i18n.locales for the person.
 func (g *httpGuard) locale(c fiber.Ctx) (l string) {
 	l = g.locales[0]
-	defer func() { _ = recover() }() // the header is from outside and this also runs while an error is written
+	defer func() { _ = recover() }()
 	tags, _, err := language.ParseAcceptLanguage(strings.Join(headerLines(c, fiber.HeaderAcceptLanguage), ","))
 	if err != nil || len(tags) == 0 {
 		return l
@@ -62,7 +59,6 @@ func (g *httpGuard) locale(c fiber.Ctx) (l string) {
 	return g.locales[i]
 }
 
-// title: your text, then the built-in one; in the language of the person, then the default, then English.
 func (g *httpGuard) title(c fiber.Ctx, code string) string {
 	for _, l := range []string{g.locale(c), g.locales[0]} {
 		if t := g.s.set.Messages[l][code]; t != "" {

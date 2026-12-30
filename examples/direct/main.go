@@ -39,7 +39,7 @@ func run(ctx context.Context, email, password string) error {
 		return err
 	}
 	defer pool.Close()
-	sk, err := shinkai.New(ctx, shinkai.Config{Store: shinkai.PGX(pool), MasterKey: key}) // default settings: email and password
+	sk, err := shinkai.New(ctx, shinkai.Config{Store: shinkai.PGX(pool), MasterKey: key})
 	if err != nil {
 		return err
 	}
@@ -48,7 +48,6 @@ func run(ctx context.Context, email, password string) error {
 	if err != nil {
 		return err
 	}
-	// A real app gets body and signature from the phone or browser and passes them on unchanged.
 	body, err := json.Marshal(shinkai.LoginInput{
 		Method:     shinkai.MethodPassword,
 		Identifier: email,
@@ -59,7 +58,7 @@ func run(ctx context.Context, email, password string) error {
 		return err
 	}
 	res, err := sk.Login.Start(ctx, shinkai.SignedCall{
-		IP:        "127.0.0.1", // the IP of the person, needed for the limits
+		IP:        "127.0.0.1",
 		Body:      body,
 		Signature: dev.SignCall("shinkai/v1/login", body),
 	})
@@ -68,13 +67,12 @@ func run(ctx context.Context, email, password string) error {
 		return fmt.Errorf("wrong email or password")
 	case err != nil:
 		return err
-	case res.Missing != nil: // not signed in: go on with sk.Login.Challenge, Step or Setup
+	case res.Missing != nil:
 		return fmt.Errorf("not signed in yet, next: %s %v", res.Missing.Next.Action, res.Missing.Next.Methods)
 	case res.SignedIn == nil:
 		return fmt.Errorf("not signed in")
 	}
 
-	// You deliver the tokens yourself. Later, check the access token with every request.
 	who, err := sk.Session.Check(ctx, string(res.SignedIn.AccessToken))
 	if err != nil {
 		return err

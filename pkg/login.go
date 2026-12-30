@@ -35,11 +35,10 @@ func (l *Login) Options() Options {
 	return o
 }
 
-// device is what the request proved about the client.
 type device struct {
 	typ  string
 	key  []byte
-	hash []byte // SHA-256 of key
+	hash []byte
 }
 
 func clientIP(ip string) (netip.Addr, error) {
@@ -92,7 +91,6 @@ func (l *Login) start(ctx context.Context, ev *Event, c SignedCall) (*LoginResul
 	return l.firstCode(ctx, ev, in, dev, ip)
 }
 
-// firstDevice checks the fields, then that the key in the body signed exactly this body.
 func (s *Shinkai) firstDevice(in LoginInput, c SignedCall) (*device, error) {
 	d := in.Device
 	bad := func(field string) error { return invalid("/device/"+field, nil) }
@@ -137,7 +135,6 @@ func validKey(key []byte) bool {
 	return err == nil
 }
 
-// verifyDevice checks an ECDSA P-256 signature (r and s, 32 bytes each) over the lines.
 func verifyDevice(key []byte, signature string, lines ...string) bool {
 	sig, ok := decode64(signature, 64)
 	if !ok {
@@ -151,7 +148,6 @@ func verifyDevice(key []byte, signature string, lines ...string) bool {
 	return ecdsa.Verify(pub, h[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
 }
 
-// orNil turns "no row" into a nil account: unknown is a normal case here.
 func orNil(a *Account, err error) (*Account, error) {
 	if errors.Is(err, ErrNoRow) {
 		return nil, nil
@@ -163,7 +159,7 @@ func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *dev
 	s := l.s
 	field, clean, ok := s.id.resolve(in.Identifier)
 	if !ok {
-		field, clean = "", in.Identifier // fits no field: goes on as an unknown address
+		field, clean = "", in.Identifier
 	}
 	lookup := s.lookup(field, clean)
 	a, err := orNil(s.store.AccountByIdentifier(ctx, field, lookup, dev.hash))
@@ -196,7 +192,7 @@ func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *dev
 	pw := normalize(string(in.Password))
 	right, outdated, err := s.hash.verify(ctx, who{ip, known}, pw, string(encoded))
 	if err != nil {
-		if IsCode(err, CodeBusy) { // nothing was checked
+		if IsCode(err, CodeBusy) {
 			return nil, errors.Join(err, s.store.TakeBack(ctx, c.kind, c.hash, try.Tries))
 		}
 		return nil, err
@@ -223,7 +219,6 @@ func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *dev
 	return l.next(ctx, ev, r, dev.hash, &taken{c, try.Tries}, nil)
 }
 
-// rehash stores the same password in the current form. The login goes on if it fails.
 func (s *Shinkai) rehash(ctx context.Context, a *Account, w who, pw string) {
 	enc, err := s.hash.make(ctx, w, pw)
 	if err != nil {
@@ -238,7 +233,6 @@ func (s *Shinkai) rehash(ctx context.Context, a *Account, w who, pw string) {
 	}
 }
 
-// firstCode starts a login with a code by message. Everything is the same for an unknown address, only nothing is sent.
 func (l *Login) firstCode(ctx context.Context, ev *Event, in LoginInput, dev *device, ip netip.Addr) (*LoginResult, error) {
 	s := l.s
 	field, clean, ok := s.id.resolve(in.Identifier)
@@ -323,8 +317,6 @@ func (s *Shinkai) lookup(field, clean string) []byte {
 
 func seconds(d time.Duration) int { return int((d + time.Second - 1) / time.Second) }
 
-// ---- calls with a ticket
-
 type ticketBody struct {
 	Ticket  string `json:"ticket"`
 	Method  string `json:"method"`
@@ -333,12 +325,11 @@ type ticketBody struct {
 	Channel string `json:"channel,omitempty"`
 }
 
-// ticket is a running login whose device has signed exactly this call and body.
 type ticket struct {
 	body ticketBody
 	row  *LoginRow
-	acc  *Account // nil: unknown address
-	dev  []byte   // hash of the device key
+	acc  *Account
+	dev  []byte
 	ip   netip.Addr
 }
 
@@ -392,7 +383,6 @@ func (l *Login) open(ctx context.Context, ev *Event, c SignedCall, name string) 
 		}
 		return nil, err
 	}
-	// Until the first step is proven, no answer depends on the account.
 	if len(t.row.Done) > 0 && !current(t.acc, t.row) {
 		return nil, expired("account_changed")
 	}
@@ -403,7 +393,6 @@ func current(a *Account, r *LoginRow) bool {
 	return a.Status == "active" && a.LoginVersion == r.LoginVersion
 }
 
-// needs is what the login of this account needs now.
 func (s *Shinkai) needs(r *LoginRow, a *Account) (string, []string) {
 	return s.rules.need(r.FirstMethod, r.Done, s.owns(a))
 }
@@ -483,7 +472,6 @@ func (l *Login) Challenge(ctx context.Context, c SignedCall) (*ChallengeResult, 
 	})
 }
 
-// purpose: a code that the option asks for is a login step; every other one confirms adding a PIN or MFA method.
 func (s *Shinkai) purpose(r *LoginRow, method string) string {
 	if o, _ := s.rules.option(r.FirstMethod); slices.Contains(o.Steps, method) {
 		return "login"
@@ -491,7 +479,6 @@ func (s *Shinkai) purpose(r *LoginRow, method string) string {
 	return "confirm"
 }
 
-// address is where a code goes: in the first step what was typed, later the first verified address of the kind.
 func (s *Shinkai) address(ctx context.Context, a *Account, method string, r *LoginRow) ([]byte, string, error) {
 	for _, f := range s.set.Identity.Identifiers {
 		h, ok := a.Verified[f.Field]

@@ -33,7 +33,7 @@ func New() (*Device, error) {
 func (d *Device) PublicKey() string {
 	b, err := d.key.PublicKey.Bytes()
 	if err != nil {
-		panic(err) // only for a key that New did not make
+		panic(err)
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }
@@ -57,7 +57,7 @@ func (d *Device) Sign(lines ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
 	r, s, err := ecdsa.Sign(rand.Reader, d.key, sum[:])
 	if err != nil {
-		panic(err) // only for a key that New did not make
+		panic(err)
 	}
 	b := make([]byte, 64)
 	r.FillBytes(b[:32])

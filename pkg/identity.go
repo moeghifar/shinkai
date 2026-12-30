@@ -17,7 +17,6 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 )
 
-// identity knows the values of a person: which exist, how they are cleaned, and which can log in.
 type identity struct {
 	logins []identityLogin
 	fields map[string]bool
@@ -46,8 +45,6 @@ func (identityNoLoader) Load(string) (any, error) {
 	return nil, errors.New("$ref to a file or website is not allowed")
 }
 
-// identityRegexp refuses a pattern that isn't ^...$ as a whole ("^a|b$" is not):
-// JSON Schema would also accept longer text that only contains a match.
 func identityRegexp(p string) (jsonschema.Regexp, error) {
 	t, err := syntax.Parse(p, syntax.Perl)
 	if err != nil {
@@ -82,7 +79,7 @@ func newIdentity(set IdentitySettings) (*identity, error) {
 		}
 		id.fields[k] = true
 	}
-	if l, ok := root["required"].([]any); ok { // another kind is refused by the compiler
+	if l, ok := root["required"].([]any); ok {
 		for _, x := range l {
 			if n, _ := x.(string); !id.fields[n] {
 				return bad("required field %q is not in properties", x)
@@ -137,7 +134,6 @@ func (f *identityLogin) clean(v string) (string, bool) {
 	if v == "" || len(v) > 254 || !utf8.ValidString(v) {
 		return "", false
 	}
-	// before ToLower: it turns some other letters, such as the Kelvin sign, into ASCII
 	if f.Type != "text" && strings.ContainsFunc(v, func(r rune) bool { return r >= utf8.RuneSelf }) {
 		return "", false
 	}
@@ -164,7 +160,6 @@ func (f *identityLogin) clean(v string) (string, bool) {
 	return v, true
 }
 
-// resolve finds the login field a typed value fits, and its clean form.
 func (id *identity) resolve(typed string) (field, clean string, ok bool) {
 	for i := range id.logins {
 		if c, ok := id.logins[i].clean(typed); ok {
@@ -181,7 +176,6 @@ func (id *identity) login(field string) *identityLogin {
 	return nil
 }
 
-// typeOf is email, phone, username, text; "" = not a login field.
 func (id *identity) typeOf(field string) string {
 	if f := id.login(field); f != nil {
 		return f.Type
@@ -189,8 +183,6 @@ func (id *identity) typeOf(field string) string {
 	return ""
 }
 
-// merge applies change (null removes) to stored and returns the whole new document, cleaned and checked.
-// The error is *xerr.Error CodeAccountInvalid with a pointer, never a value.
 func (id *identity) merge(stored, change map[string]any) (map[string]any, error) {
 	next := maps.Clone(stored)
 	if next == nil {
@@ -211,7 +203,7 @@ func (id *identity) merge(stored, change map[string]any) (map[string]any, error)
 			if !ok {
 				return nil, identityError("not valid", k)
 			}
-			for _, form := range []string{s, c} { // login must find both forms under this field
+			for _, form := range []string{s, c} {
 				if n, _, _ := id.resolve(form); n != k {
 					return nil, identityError("looks like another login field", k)
 				}
@@ -221,7 +213,7 @@ func (id *identity) merge(stored, change map[string]any) (map[string]any, error)
 		}
 		// What the app gives becomes plain JSON values: the check knows only those, and nothing is shared.
 		// ponytail: numbers become float64, exact up to 2^53; use text for longer ones
-		b, err := json.Marshal(v) // v2, because v1 repairs invalid UTF-8 silently
+		b, err := json.Marshal(v)
 		if err != nil {
 			return nil, identityError("not a JSON value", k)
 		}
@@ -235,7 +227,7 @@ func (id *identity) merge(stored, change map[string]any) (map[string]any, error)
 		}
 		next[k] = plain
 	}
-	check := maps.Clone(next) // fields that left the schema are kept, not checked
+	check := maps.Clone(next)
 	maps.DeleteFunc(check, func(k string, _ any) bool { return !id.fields[k] })
 	if err := id.doc.Validate(check); err != nil {
 		var ve *jsonschema.ValidationError
@@ -248,7 +240,7 @@ func (id *identity) merge(stored, change map[string]any) (map[string]any, error)
 		if r, ok := ve.ErrorKind.(*kind.Required); ok && len(r.Missing) > 0 {
 			return nil, identityError("missing", append(slices.Clone(ve.InstanceLocation), r.Missing[0])...)
 		}
-		return nil, identityError("not valid", ve.InstanceLocation...) // ve itself would show the value
+		return nil, identityError("not valid", ve.InstanceLocation...)
 	}
 	return next, nil
 }

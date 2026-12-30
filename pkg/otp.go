@@ -14,24 +14,20 @@ import (
 	"github.com/google/uuid"
 )
 
-// codeAsk is a request for a code. Address "" = unknown person: the same rows and answers, nothing is sent.
 type codeAsk struct {
-	Method    string // email_otp, phone_otp
-	Ticket    []byte // hash
+	Method    string
+	Ticket    []byte
 	Lookup    []byte
-	Lane      string // open, proven
+	Lane      string
 	AccountID *uuid.UUID
 	Channel   string
-	Purpose   string // login, confirm
+	Purpose   string
 	Address   string
 	Locale    string
 }
 
-// codeKept is how old a waiting code may be to be taken at all. Older than the first resend_after it is not sent,
-// only reported as failed.
 const codeKept = 24 * time.Hour
 
-// ask takes the sending place and starts the code. tx must hold the lock on the login row.
 func (m *messenger) ask(ctx context.Context, tx Store, a codeAsk) (sent bool, resendAfter int, err error) {
 	o := m.otp(a.Method)
 	if o == nil || !slices.Contains(m.channels(a.Method, o), a.Channel) || m.senders[a.Channel] == nil {
@@ -58,9 +54,6 @@ func (m *messenger) ask(ctx context.Context, tx Store, a codeAsk) (sent bool, re
 	return true, placed.ResendAfter, nil
 }
 
-// check counts the try for the code, then for the address (c), then compares.
-// Wrong, used or expired: CodeCodeInvalid. Blocked: CodeRateLimited. The caller ends the code after success (EndCode).
-// Call it outside of a transaction: the counts must stay, whatever fails later.
 func (m *messenger) check(ctx context.Context, l *LoginRow, method, purpose, code string, c counter) (Counted, error) {
 	o := m.otp(method)
 	if o == nil {
@@ -77,15 +70,12 @@ func (m *messenger) check(ctx context.Context, l *LoginRow, method, purpose, cod
 	if err != nil {
 		return Counted{}, fail(CodeFailed, err)
 	}
-	// A stranger who used up the tries of the address must not kill the code of somebody who already proved a step:
-	// the first try of that code is still checked. Not for a first step, where it would be a free guess per code,
-	// and not when the method is locked.
 	if !n.OK && (n.Forever || row.Tries != 1 || len(l.Done) == 0) {
 		return n, blocked(CodeRateLimited, n)
 	}
 	want := m.s.keys.code(purpose, l.Lookup, row.Salt, row.At, o.Digits)
 	if o.Digits < 1 || len(want) != o.Digits || subtle.ConstantTimeCompare([]byte(want), []byte(code)) != 1 {
-		if !n.OK { // the first try during a block: it counts, so these tries end at lock_after too
+		if !n.OK {
 			if err := m.s.store.CountBlocked(ctx, c.kind, c.hash, c.rule.LockAfter); err != nil {
 				return n, fail(CodeFailed, err)
 			}
@@ -95,7 +85,6 @@ func (m *messenger) check(ctx context.Context, l *LoginRow, method, purpose, cod
 	return n, nil
 }
 
-// sendCode sends one claimed code and writes the result.
 func (m *messenger) sendCode(ctx context.Context, j *OTPJob) error {
 	method := MethodPhoneOTP
 	if j.Channel == "email" {
@@ -122,11 +111,9 @@ func (m *messenger) sendCode(ctx context.Context, j *OTPJob) error {
 	if o == nil || m.senders[j.Channel] == nil || len(o.ResendAfter) == 0 {
 		return giveUp("no_sender", nil)
 	}
-	// The login ended, used its code, or asked for a newer one: the code of this message can't work any more.
 	if j.Salt == nil || !j.CodeAt.Equal(j.RequestedAt) {
 		return giveUp("gone", nil)
 	}
-	// Both times are from the clock of the database. After the first resend_after the person can ask again.
 	left := o.ResendAfter[0].D() - (j.NextAt.Sub(j.RequestedAt) - m.s.set.Delivery.Queue.Lease.D())
 	if left <= 0 {
 		return giveUp("late", nil)
@@ -166,7 +153,6 @@ func (m *messenger) sendCode(ctx context.Context, j *OTPJob) error {
 	return finish("waiting", kind, next)
 }
 
-// messageID is the same for every try of one message, so a provider can drop a repeated one.
 func messageID(a, b []byte, at time.Time, events int) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "shinkai/v1/message\n%x\n%x\n%d\n%d", a, b, at.UnixMicro(), events)

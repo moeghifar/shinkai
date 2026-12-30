@@ -109,12 +109,14 @@ type Store interface {
 // ErrTaken means that another account already proved this value.
 var ErrTaken = errors.New("shinkai: value is taken")
 
+// KeyRow is one stored key, wrapped by the master key.
 type KeyRow struct {
 	ID      int64
 	Purpose string // encrypt, lookup, otp
 	Wrapped string
 }
 
+// Account is everything a login decides on.
 type Account struct {
 	ID             uuid.UUID
 	Status         string // after shinkai_account_status
@@ -131,6 +133,7 @@ type Account struct {
 	KnownDevice    bool              // the device logged in within the last 90 days
 }
 
+// NewAccount is an account to insert, already encrypted.
 type NewAccount struct {
 	ID           uuid.UUID
 	Status       string
@@ -141,6 +144,7 @@ type NewAccount struct {
 	Identifiers  []NewIdentifier
 }
 
+// NewIdentifier is one address or name of a NewAccount.
 type NewIdentifier struct {
 	Field    string
 	Lookup   []byte
@@ -156,6 +160,7 @@ type CountRule struct {
 	LockAfter     int // tries in a row until the block is for ever. 0 = never
 }
 
+// Counted is the result of counting one try.
 type Counted struct {
 	OK         bool
 	Tries      int
@@ -163,6 +168,7 @@ type Counted struct {
 	Forever    bool
 }
 
+// LoginRow is a login that has started and is not finished.
 type LoginRow struct {
 	TicketHash   []byte
 	AccountID    *uuid.UUID
@@ -179,6 +185,7 @@ type LoginRow struct {
 	SetupFactor  *uuid.UUID
 }
 
+// NewSession is a session to insert.
 type NewSession struct {
 	AccountID      uuid.UUID
 	DeviceType     string
@@ -195,6 +202,7 @@ type NewSession struct {
 	EmailProved    bool
 }
 
+// SessionRow is a stored session.
 type SessionRow struct {
 	ID          uuid.UUID
 	AccountID   uuid.UUID
@@ -222,12 +230,14 @@ type Place struct {
 	PerDay      int
 }
 
+// Placed is the result of asking for a place to send a code.
 type Placed struct {
 	OK          bool // false: closed, nothing changed
 	At          time.Time
 	ResendAfter int // seconds until the next request is possible
 }
 
+// CodeRow is what is kept of a sent code. The code itself is not stored.
 type CodeRow struct {
 	Salt   []byte
 	At     time.Time
@@ -235,6 +245,7 @@ type CodeRow struct {
 	Lookup []byte
 }
 
+// OTPJob is a code that waits to be sent.
 type OTPJob struct {
 	Lookup      []byte
 	Lane        string
@@ -251,6 +262,7 @@ type OTPJob struct {
 	CodeAt      time.Time
 }
 
+// NoticeEvent is something a person should hear about.
 type NoticeEvent struct {
 	Lookup      []byte
 	Name        string
@@ -263,6 +275,7 @@ type NoticeEvent struct {
 	PerDay      int
 }
 
+// NoticeJob is a notice that waits to be sent.
 type NoticeJob struct {
 	Lookup    []byte
 	Name      string
@@ -276,6 +289,7 @@ type NoticeJob struct {
 	NextAt    time.Time // identifies the lease
 }
 
+// Factor is one MFA method of an account.
 type Factor struct {
 	ID        uuid.UUID
 	AccountID uuid.UUID

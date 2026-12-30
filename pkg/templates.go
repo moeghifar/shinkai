@@ -22,22 +22,19 @@ var (
 	noticeNames  = []string{"mfa_added", "pin_added", "oidc_linked", "recovery_code_used", "step_blocked", "new_device"}
 )
 
-// codeData is what a template of a code can show.
 type codeData struct {
 	Service, Locale, Code string
 	Minutes               int
 }
 
-// noticeData is what a template of a notice can show. It has no code, so a template that wants one is refused.
 type noticeData struct {
 	Service, Locale string
-	Detail          string // a fixed word: mfa_authenticator, web, oidc:google; may be empty
-	Time            string // of the first event
+	Detail          string
+	Time            string
 	Events          int
 	Help            string
 }
 
-// Provider is google for oidc:google, else empty.
 func (d noticeData) Provider() string {
 	p, ok := strings.CutPrefix(d.Detail, "oidc:")
 	if !ok {
@@ -47,13 +44,12 @@ func (d noticeData) Provider() string {
 }
 
 type messageTemplate struct {
-	subject, text, sms *text.Template // sms only for codes
+	subject, text, sms *text.Template
 	html               *html.Template
 }
 
-type templates struct{ m map[string]messageTemplate } // "login/en"
+type templates struct{ m map[string]messageTemplate }
 
-// loadTemplates reads every template and fills it once, so a mistake stops the start and not a login.
 func loadTemplates(set *Settings) (*templates, error) {
 	if !slices.Contains(set.I18n.Locales, set.I18n.Default) {
 		return nil, errors.New("shinkai: i18n.default is not in i18n.locales")
@@ -133,7 +129,7 @@ func loadTemplates(set *Settings) (*templates, error) {
 				return nil, err
 			}
 			for _, detail := range []string{"", MethodAuthenticator, MethodPasskey, MethodDeviceLock, MethodRecoveryCode, MethodPIN, "web", "mobile", "oidc:example"} {
-				for i, help := range []string{"", "https://example.com/help"} { // both branches of Events and Help
+				for i, help := range []string{"", "https://example.com/help"} {
 					if _, err := t.notice(n, l, noticeData{Service: set.ServiceName, Locale: l, Detail: detail,
 						Time: noticeTime(time.Unix(0, 0)), Events: 1 + i, Help: help}); err != nil {
 						return nil, fmt.Errorf("shinkai: %w", err)

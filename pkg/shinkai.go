@@ -26,6 +26,7 @@ type Config struct {
 	Logger            *slog.Logger                 // nil = slog.Default()
 }
 
+// Shinkai is the engine. Make one with New and use it from any goroutine.
 type Shinkai struct {
 	Login   *Login
 	Session *Sessions
@@ -41,7 +42,7 @@ type Shinkai struct {
 	hash    *hasher
 	limit   *limiter
 	msg     *messenger
-	dummy   string // sealed: unknown accounts cost the same work
+	dummy   string
 }
 
 // New checks everything and loads the keys. The tables must exist, see Migrate.
@@ -69,7 +70,7 @@ func New(ctx context.Context, c Config) (*Shinkai, error) {
 	s.store = newReads(c.Store, s.set.Cache)
 	m := s.set.Methods
 	pw := m.Password
-	if pw == nil { // a PIN needs the hasher too
+	if pw == nil {
 		pw = DefaultSettings().Methods.Password
 	}
 	s.hash = newHasher(pw.Hash, pw.MaxParallel, pw.MaxWait.D())
@@ -92,7 +93,6 @@ func New(ctx context.Context, c Config) (*Shinkai, error) {
 	return s, nil
 }
 
-// has says whether a method has settings.
 func (s *Settings) has(method string) bool {
 	switch m := s.Methods; method {
 	case MethodPassword:
@@ -154,17 +154,15 @@ func (s *Shinkai) purge(ctx context.Context) {
 	}
 }
 
-// callTimeout ends a call that waits for a stuck database. Hashing and sending places have shorter waits.
 const callTimeout = 15 * time.Second
 
-// call wraps every public login call: shortest answer time, crashes, one event, and an error that hides the reason.
 func call[T any](ctx context.Context, s *Shinkai, action, failure string, fn func(context.Context, *Event) (T, error)) (out T, err error) {
 	work, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	ev := &Event{Action: action, Result: "ok"}
 	start := time.Now()
 	defer func() {
-		if r := recover(); r != nil { // the value may hold input: only its type is logged
+		if r := recover(); r != nil {
 			s.log.ErrorContext(ctx, "shinkai: login call panicked", "type", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))
 			err = fail(failure, errors.New("panic"))
 		}
@@ -185,7 +183,6 @@ func call[T any](ctx context.Context, s *Shinkai, action, failure string, fn fun
 	return fn(work, ev)
 }
 
-// public copies what the client may see. The cause goes to the event only.
 func (s *Shinkai) public(err error, failure string, ev *Event) error {
 	var e *xerr.Error
 	if !errors.As(err, &e) {

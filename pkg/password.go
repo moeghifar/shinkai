@@ -31,33 +31,29 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// hasher does the expensive work for passwords and PINs, with a limited number of places.
-// The work runs in the goroutine of the caller. Work that has started isn't stopped by ctx.
 type hasher struct {
 	set     HashSettings
 	maxWait time.Duration
-	never   string // see dummy
+	never   string
 
-	places int   // hashes at once
-	perIP  int   // of them for one IP
-	open   int   // of them for unknown devices
-	memory int64 // bytes for all hashes at once
+	places int
+	perIP  int
+	open   int
+	memory int64
 
 	mu      sync.Mutex
 	used    int
 	usedBy  map[netip.Prefix]int
 	unknown int
 	usedMem int64
-	waiting []*hashPlace // in order
+	waiting []*hashPlace
 }
 
-// who asks for a hashing place: one IP gets at most a quarter, and a quarter is kept for known devices.
 type who struct {
 	IP    netip.Addr
 	Known bool
 }
 
-// hashPlace is one place, or the wish for one. ready closes when it is given.
 type hashPlace struct {
 	net   netip.Prefix
 	known bool
@@ -72,7 +68,7 @@ func newHasher(h HashSettings, maxParallel int, maxWait time.Duration) *hasher {
 func newHasherWithMemory(h HashSettings, maxParallel int, maxWait time.Duration, memory int64) *hasher {
 	places := maxParallel
 	if places <= 0 {
-		places = max(1, runtime.GOMAXPROCS(0)*3/4) // with all of them, a rush of logins makes every session check wait
+		places = max(1, runtime.GOMAXPROCS(0)*3/4)
 	}
 	if h.Algorithm == "scrypt" {
 		places = int(max(1, min(int64(places), memory/scryptMemory(h.LN, 8, h.P))))
@@ -86,11 +82,10 @@ func newHasherWithMemory(h HashSettings, maxParallel int, maxWait time.Duration,
 	return n
 }
 
-// memoryLimit of this process: GOMEMLIMIT or the container (cgroup 2), the smaller one.
 func memoryLimit() int64 {
 	limit := debug.SetMemoryLimit(-1)
 	if b, err := os.ReadFile("/sys/fs/cgroup/memory.max"); err == nil {
-		if n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil { // or "max"
+		if n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil {
 			limit = min(limit, n)
 		}
 	}
@@ -102,13 +97,11 @@ func memoryLimit() int64 {
 
 func scryptMemory(ln, r, p int) int64 { return 128 * int64(r) * (int64(1)<<ln + int64(p)) }
 
-// fits needs the lock. Memory never stops the only hash, else a small server could never check it.
 func (h *hasher) fits(p *hashPlace) bool {
 	return h.used < h.places && (!p.net.IsValid() || h.usedBy[p.net] < h.perIP) && (p.known || h.unknown < h.open) &&
 		(h.used == 0 || p.mem <= h.memory-h.usedMem)
 }
 
-// take needs the lock. n is 1, or -1 to give the place back.
 func (h *hasher) take(p *hashPlace, n int) {
 	h.used += n
 	h.usedMem += int64(n) * p.mem
@@ -120,7 +113,6 @@ func (h *hasher) take(p *hashPlace, n int) {
 	}
 }
 
-// acquire waits for a place. Without an error, the caller must call release.
 func (h *hasher) acquire(ctx context.Context, w who, mem int64) (*hashPlace, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -152,7 +144,7 @@ func (h *hasher) acquire(ctx context.Context, w who, mem int64) (*hashPlace, err
 		h.waiting = slices.Delete(h.waiting, i, i+1)
 	}
 	h.mu.Unlock()
-	if i < 0 { // it was given in this very moment
+	if i < 0 {
 		h.release(p)
 	}
 	return nil, err
@@ -174,7 +166,6 @@ func (h *hasher) release(p *hashPlace) {
 	})
 }
 
-// make returns a new hash in the current form. The error is CodeBusy if no place got free in time.
 func (h *hasher) make(ctx context.Context, w who, secret string) (string, error) {
 	var mem int64
 	if h.set.Algorithm == "scrypt" {
@@ -211,7 +202,6 @@ func (h *hasher) keyLen() int {
 	return 32
 }
 
-// prefix is the algorithm and its settings, as they stand in front of every hash of the current form.
 func (h *hasher) prefix() string {
 	if h.set.Algorithm == "scrypt" {
 		return fmt.Sprintf("$scrypt$ln=%d,r=8,p=%d$", h.set.LN, h.set.P)
@@ -223,7 +213,6 @@ func (h *hasher) encode(salt, key []byte) string {
 	return h.prefix() + hashBase64.EncodeToString(salt) + "$" + hashBase64.EncodeToString(key)
 }
 
-// verify checks any supported form. outdated: store it again in the current form.
 func (h *hasher) verify(ctx context.Context, w who, secret, encoded string) (ok, outdated bool, err error) {
 	check, mem, err := parseHash(encoded)
 	if err != nil {
@@ -237,13 +226,10 @@ func (h *hasher) verify(ctx context.Context, w who, secret, encoded string) (ok,
 	if ok, err = check(secret); err != nil || !ok {
 		return false, false, err
 	}
-	// bcrypt never saw what comes after 72 bytes, so it may contain a typo: such a hash stays.
 	unsure := strings.HasPrefix(encoded, "$2") && len(secret) > 72
 	return true, !strings.HasPrefix(encoded, h.prefix()) && !unsure, nil
 }
 
-// dummy is a hash in the current form that nothing matches: the same work for unknown accounts.
-// Its key is random bytes, not the hash of something.
 func (h *hasher) dummy() string { return h.never }
 
 var (
@@ -260,8 +246,6 @@ var (
 	bcryptForm = regexp.MustCompile(`\A\$2[aby]\$([01][0-9])\$[./A-Za-z0-9]{53}\z`)
 )
 
-// parseHash finds the algorithm by the start of the text and refuses what costs too much, before any work.
-// mem is the memory that check needs.
 func parseHash(encoded string) (check func(secret string) (bool, error), mem int64, err error) {
 	if m := bcryptForm.FindStringSubmatch(encoded); m != nil {
 		if cost, _ := strconv.Atoi(m[1]); cost < bcrypt.MinCost || cost > 14 {
@@ -324,7 +308,6 @@ func parseHash(encoded string) (check func(secret string) (bool, error), mem int
 	}, mem, nil
 }
 
-// normalize is NFC. Every password passes it before make and verify.
 func normalize(password string) string { return norm.NFC.String(password) }
 
 //go:embed passwords_common.txt
@@ -338,7 +321,6 @@ var commonPasswords = sync.OnceValue(func() map[string]bool {
 	return m
 })
 
-// refuse builds the answer for a new password or PIN. detail never contains the value.
 func refuse(code, pointer, detail string) error {
 	e := fail(code, nil)
 	e.Detail = detail
@@ -346,10 +328,8 @@ func refuse(code, pointer, detail string) error {
 	return e
 }
 
-// foldText is the form in which values are compared.
 func foldText(s string) string { return strings.ToLower(normalize(strings.TrimSpace(s))) }
 
-// checkNewPassword returns *xerr.Error CodeAccountInvalid with pointer /password and the reason as Detail.
 func checkNewPassword(set *PasswordSettings, service, password string, personal []string) error {
 	bad := func(detail string) error { return refuse(CodeAccountInvalid, "/password", detail) }
 	password = normalize(password)
@@ -368,7 +348,6 @@ func checkNewPassword(set *PasswordSettings, service, password string, personal 
 	if (period <= 4 && period < len(runes)) || isRun(runes) {
 		return bad("The password is a simple pattern.")
 	}
-	// "passwordpassword" is refused like "password".
 	for _, p := range []string{strings.TrimSpace(low), strings.TrimSpace(string(runes[:period]))} {
 		if commonPasswords()[p] {
 			return bad("The password is too common.")
@@ -380,7 +359,7 @@ func checkNewPassword(set *PasswordSettings, service, password string, personal 
 	for _, v := range personal {
 		v = foldText(v)
 		local, _, _ := strings.Cut(v, "@")
-		if strings.HasPrefix(v, "+") && len(v) > 8 { // a phone number, also without the country code
+		if strings.HasPrefix(v, "+") && len(v) > 8 {
 			local = v[len(v)-8:]
 		}
 		for _, part := range []string{v, local} {
@@ -392,7 +371,6 @@ func checkNewPassword(set *PasswordSettings, service, password string, personal 
 	return nil
 }
 
-// isRun: at most two pieces such as aaaaaaa, 1234567890 or gfedcba.
 func isRun(s []rune) bool {
 	breaks := 0
 	for i := 1; i < len(s); i++ {
@@ -404,7 +382,6 @@ func isRun(s []rune) bool {
 	return breaks <= 1 && len(s) >= 6
 }
 
-// The most used PINs that no rule below finds.
 var commonPINs = strings.Fields(`
 	1004 1122 1313 1998 2001 2580 6969 1123 1230 1236 1379 1397 7410 8520 1133 1144 1155 2233 3344 5566 7788 8899
 	10203 11223 12233 12321 13579 14789 11122 25800 52013 54320 78963 98765 12344 11112
@@ -416,7 +393,6 @@ var commonPINs = strings.Fields(`
 	11112222 11223344 12344321 12341234 14725836 87654322 11111112 12345679 78945612 147258369 987456321 789456123
 	123123321 112233445 1122334455 1234554321 1029384756 147852369 741852963`)
 
-// checkNewPIN returns CodePINValidation.
 func checkNewPIN(set *PINSettings, pin string, personal []string) error {
 	bad := func(detail string) error { return refuse(CodePINValidation, "/pin", detail) }
 	if len(pin) < set.MinLength || len(pin) > set.MaxLength || strings.Trim(pin, "0123456789") != "" {
@@ -425,7 +401,7 @@ func checkNewPIN(set *PINSettings, pin string, personal []string) error {
 		}
 		return bad(fmt.Sprintf("The PIN needs %d to %d digits.", set.MinLength, set.MaxLength))
 	}
-	steady := true // 111111, 123456, 098765, 246802: the same step from digit to digit
+	steady := true
 	for i := 2; i < len(pin); i++ {
 		steady = steady && (pin[i]-pin[i-1]+10)%10 == (pin[1]-pin[0]+10)%10
 	}
@@ -446,11 +422,10 @@ func checkNewPIN(set *PINSettings, pin string, personal []string) error {
 	return nil
 }
 
-// datePINs are the PINs people make from a date such as a birthday. Empty if v isn't a date.
 func datePINs(v string) (pins []string) {
 	v = strings.TrimSpace(v)
 	if len(v) > 10 && v[4] == '-' && (v[10] == 'T' || v[10] == ' ') {
-		v = v[:10] // the date of a time stamp
+		v = v[:10]
 	}
 	v = strings.Join(strings.FieldsFunc(v, func(r rune) bool { return strings.ContainsRune("-/., ", r) }), "-")
 	for _, in := range []string{"2006-1-2", "2-1-2006", "1-2-2006", "2-1-06", "1-2-06", "20060102", "02012006", "01022006",

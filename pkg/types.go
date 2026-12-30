@@ -99,11 +99,13 @@ type Missing struct {
 	ResendAfter int    `json:"resend_after,omitempty"`
 }
 
+// Next is what a login still needs.
 type Next struct {
 	Action  string   `json:"action"` // verify, setup
 	Methods []string `json:"methods"`
 }
 
+// ChallengeResult says whether a code was sent and when the next one may be asked for.
 type ChallengeResult struct {
 	Sent        *bool `json:"sent,omitempty"`
 	ResendAfter int   `json:"resend_after,omitempty"`

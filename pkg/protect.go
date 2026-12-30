@@ -23,15 +23,13 @@ const (
 
 var errOpen = errors.New("shinkai: encrypted value can't be opened")
 
-// protector holds the data keys, unwrapped with the master key.
 type protector struct {
-	encrypt map[uint32][]byte // by id: old keys still open
-	newest  uint32            // the encrypt key for new data
+	encrypt map[uint32][]byte
+	newest  uint32
 	lookup  []byte
 	otp     []byte
 }
 
-// loadKeys unwraps the keys, or makes the first ones. Refuses a bad master key, and missing keys while accounts exist.
 func loadKeys(ctx context.Context, st Store, master, previous []byte) (*protector, error) {
 	if err := checkMasterKey("master key", master); err != nil {
 		return nil, err
@@ -69,7 +67,6 @@ func loadKeys(ctx context.Context, st Store, master, previous []byte) (*protecto
 			if err != nil {
 				return fmt.Errorf("shinkai: key %d (%s): %w", r.ID, r.Purpose, err)
 			}
-			// Existing hashes fit only one lookup key, so a second one would hide accounts.
 			if r.Purpose == "lookup" && p.lookup != nil {
 				return errors.New("shinkai: more than one lookup key")
 			}
@@ -131,8 +128,6 @@ func (p *protector) add(purpose string, id int64, key []byte, newest bool) error
 	return nil
 }
 
-// checkMasterKey refuses keys that are obviously not random: a short unit repeated (all zero is one of them),
-// or bytes that count up or down.
 func checkMasterKey(name string, k []byte) error {
 	if len(k) != keySize {
 		return fmt.Errorf("shinkai: %s must be exactly %d bytes", name, keySize)
@@ -147,7 +142,6 @@ func checkMasterKey(name string, k []byte) error {
 	return nil
 }
 
-// smallestPeriod is the length of the shortest unit that s repeats; the last repeat may be cut. len(s) if none.
 func smallestPeriod[T comparable](s []T) int {
 	for n := 1; n < len(s); n++ {
 		i := n
@@ -177,7 +171,6 @@ func keyBinding(purpose string, id int64) []byte {
 	return joinParts([]byte("shinkai/v1/key"), []byte(purpose), binary.BigEndian.AppendUint64(nil, uint64(id)))
 }
 
-// openToken hides the reason: the errors of the library can quote the input.
 func openToken(keys token.Keyring, sealed string, aad []byte) ([]byte, error) {
 	if !strings.HasPrefix(sealed, "mc:"+tokenAlg+":") {
 		return nil, errOpen
@@ -189,7 +182,6 @@ func openToken(keys token.Keyring, sealed string, aad []byte) ([]byte, error) {
 	return plain, nil
 }
 
-// joinParts puts the length before every part, so that no two lists of parts give the same bytes.
 func joinParts(parts ...[]byte) []byte {
 	var out []byte
 	for _, p := range parts {
@@ -203,7 +195,6 @@ func dataBinding(table, field, owner string) []byte {
 	return joinParts([]byte("shinkai/v1/data"), []byte(table), []byte(field), []byte(owner))
 }
 
-// seal encrypts with the newest key, bound to table, field and owner (an account id or a hex hash).
 func (p *protector) seal(table, field, owner string, plain []byte) (sealed string, keyID int64, err error) {
 	sealed, err = token.Encrypt(tokenAlg, p.encrypt[p.newest], p.newest, plain, dataBinding(table, field, owner))
 	if err != nil {
@@ -228,16 +219,13 @@ func macParts(key []byte, purpose string, parts ...[]byte) []byte {
 	return m.Sum(nil)
 }
 
-// hash is HMAC-SHA256 with the lookup key over the purpose and the length-prefixed parts.
 func (p *protector) hash(purpose string, parts ...[]byte) []byte {
 	return macParts(p.lookup, purpose, parts...)
 }
 
-// code calculates a code by message. purpose: login, confirm, verify.
-// The time counts in microseconds, as PostgreSQL stores it.
 func (p *protector) code(purpose string, lookup, salt []byte, at time.Time, digits int) string {
 	if digits < 6 || digits > 10 {
-		panic("shinkai: a code has 6 to 10 digits") // an empty code would match an empty answer
+		panic("shinkai: a code has 6 to 10 digits")
 	}
 	sum := macParts(p.otp, "otp", []byte(purpose), lookup, salt, binary.BigEndian.AppendUint64(nil, uint64(at.UnixMicro())))
 	mod := uint64(1)
@@ -249,7 +237,6 @@ func (p *protector) code(purpose string, lookup, salt []byte, at time.Time, digi
 
 var tokenEncoding = base64.RawURLEncoding.Strict()
 
-// newToken is 32 random bytes as base64url, and what is stored: its SHA-256.
 func newToken() (token Secret, hash []byte) {
 	raw := make([]byte, 32)
 	rand.Read(raw)
@@ -257,13 +244,12 @@ func newToken() (token Secret, hash []byte) {
 	return Secret(tokenEncoding.EncodeToString(raw)), sum[:]
 }
 
-// tokenHash of a presented token. nil if it isn't 43 characters of canonical base64url.
 func tokenHash(token string) []byte {
 	if len(token) != 43 {
 		return nil
 	}
 	raw, err := tokenEncoding.DecodeString(token)
-	if err != nil || len(raw) != 32 { // shorter: the decoder skipped a line break
+	if err != nil || len(raw) != 32 {
 		return nil
 	}
 	sum := sha256.Sum256(raw)

@@ -26,7 +26,7 @@ func app(conf config.Config) climd.AppConfig {
 	}
 	for i := range a.Commands {
 		c := &a.Commands[i]
-		if len(c.SubCommands) > 0 { // climd calls Run if the subcommand is missing
+		if len(c.SubCommands) > 0 {
 			c.Run = func(context.Context, []string, map[string]string) error {
 				return errors.New("a subcommand is missing: " + subNames(c.SubCommands))
 			}
@@ -42,7 +42,6 @@ func app(conf config.Config) climd.AppConfig {
 
 type runFunc = func(ctx context.Context, args []string, flags map[string]string) error
 
-// noArgs refuses what climd doesn't know, such as --password. It doesn't repeat it: it may be a secret.
 func noArgs(run runFunc) runFunc {
 	return func(ctx context.Context, args []string, flags map[string]string) error {
 		if len(args) > 0 {

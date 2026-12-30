@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// newSession is the last part of a login. The account row is locked.
 func (s *Shinkai) newSession(ctx context.Context, ev *Event, tx Store, a *Account, r *LoginRow, dev []byte, done []string) (*SignedIn, error) {
 	set := s.set.Session
 	places := set.MaxDevices[r.DeviceType]
@@ -51,12 +50,12 @@ func (s *Shinkai) newSession(ctx context.Context, ev *Event, tx Store, a *Accoun
 	return out, s.clear(ctx, tx, a, dev, done, false)
 }
 
-// refreshNonce is what the device signs at the next refresh. A page can't read its refresh cookie, so it gets this.
 func refreshNonce(t Secret) string {
 	h := sha256.Sum256([]byte("shinkai/v1/refresh-nonce\n" + string(t)))
 	return base64.RawURLEncoding.EncodeToString(h[:])
 }
 
+// Sessions checks who is signed in.
 type Sessions struct{ s *Shinkai }
 
 // Check returns who is signed in. Any error means: not signed in.

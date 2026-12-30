@@ -5,8 +5,6 @@ import (
 	"time"
 )
 
-// What a login still needs. This file has no database, so that a random test can try every combination.
-
 const (
 	actDone   = "done"
 	actVerify = "verify"
@@ -14,18 +12,17 @@ const (
 	actRefuse = "refuse"
 )
 
-// has is what the account owns right now.
 type has struct {
-	Email, Phone, PIN bool     // email and phone: verified
-	Factors           []string // methods, such as mfa_authenticator
-	Grace             bool     // still in the time before MFA is needed
+	Email, Phone, PIN bool
+	Factors           []string
+	Grace             bool
 }
 
 type rules struct {
 	options []LoginOption
-	mode    string   // mfa.mode
-	methods []string // mfa.methods
-	confirm string   // mfa.confirm
+	mode    string
+	methods []string
+	confirm string
 	set     func(method string) bool
 }
 
@@ -48,14 +45,13 @@ func (r rules) mfa(o LoginOption) string {
 	return r.mode
 }
 
-// need is computed at every step from the account as it is NOW. The client never says what comes next.
 func (r rules) need(first string, done []string, a has) (action string, methods []string) {
 	o, ok := r.option(first)
 	if !ok {
 		return actRefuse, nil
 	}
 	if len(done) == 0 {
-		return actVerify, []string{first} // never look at the account before the first step is proven
+		return actVerify, []string{first}
 	}
 	did := func(m string) bool { return slices.Contains(done, m) }
 	setPIN := false
@@ -81,7 +77,7 @@ func (r rules) need(first string, done []string, a has) (action string, methods 
 			}
 		}
 		if usable == nil {
-			return actRefuse, nil // the method was removed from the config: only the app can help
+			return actRefuse, nil
 		}
 		if r.set(MethodRecoveryCode) {
 			usable = append(usable, MethodRecoveryCode)
@@ -90,13 +86,13 @@ func (r rules) need(first string, done []string, a has) (action string, methods 
 	}
 	setMFA := mode == "required" && len(a.Factors) == 0 && !a.Grace
 	if (setPIN || setMFA) && r.confirm != "login" && !did(MethodEmailOTP) && !did(MethodPhoneOTP) && !did(MethodPasskey) {
-		switch { // confirm before something is added
+		switch {
 		case a.Email && r.set(MethodEmailOTP):
 			return actVerify, []string{MethodEmailOTP}
 		case !a.Email && a.Phone && r.set(MethodPhoneOTP):
 			return actVerify, []string{MethodPhoneOTP}
 		case a.Email || a.Phone:
-			return actRefuse, nil // an address exists, but no code can be sent: never skip silently
+			return actRefuse, nil
 		}
 	}
 	if setPIN {
@@ -108,7 +104,6 @@ func (r rules) need(first string, done []string, a has) (action string, methods 
 	return actDone, nil
 }
 
-// aal by NIST: a password with a second factor is 2. Codes by email are not accepted for 2.
 func aal(done []string) int {
 	if slices.Contains(done, MethodPassword) && slices.ContainsFunc(done, isMFA) {
 		return 2
@@ -116,7 +111,6 @@ func aal(done []string) int {
 	return 1
 }
 
-// grace says whether an account from before migration.since may still log in without MFA, and until when.
 func (m *MigrationSettings) grace(created, now time.Time, used int) (until time.Time, left int) {
 	if m == nil {
 		return

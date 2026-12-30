@@ -27,7 +27,7 @@ func keyCommand() climd.Command {
 
 func newKey() string {
 	b := make([]byte, 32)
-	rand.Read(b) // never fails, see crypto/rand
+	rand.Read(b)
 	return base64.StdEncoding.EncodeToString(b)
 }
 
@@ -52,7 +52,6 @@ func checkHealth(ctx context.Context, url string) error {
 	if err != nil {
 		return err
 	}
-	// The certificate is for the public name, not for 127.0.0.1. Nothing secret is sent. No proxy from the environment.
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 	res, err := client.Do(req)
 	if err != nil {

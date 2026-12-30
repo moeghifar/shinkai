@@ -55,7 +55,6 @@ var errorTable = map[string]xerr.Error{
 	CodeAccountFailed:   {Status: 500, Title: "Account could not be changed"},
 }
 
-// fail makes an error for a code. cause is for the event and the log only: public removes it.
 func fail(code string, cause error) *xerr.Error {
 	e := errorTable[code]
 	e.Code = code
@@ -63,7 +62,6 @@ func fail(code string, cause error) *xerr.Error {
 	return &e
 }
 
-// invalid names a wrong field with a JSON pointer such as /password. Never the value.
 func invalid(pointer string, cause error) *xerr.Error {
 	e := fail(CodeValidation, cause)
 	if pointer != "" {
@@ -72,7 +70,6 @@ func invalid(pointer string, cause error) *xerr.Error {
 	return e
 }
 
-// wait is a 429. seconds 0 means: no time is known, only the app can end it.
 func wait(code string, seconds int) *xerr.Error {
 	e := fail(code, nil)
 	if seconds > 0 {

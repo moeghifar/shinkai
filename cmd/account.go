@@ -18,7 +18,6 @@ import (
 
 const passwordEnv = "SHINKAI_PASSWORD"
 
-// accountCommand is a small helper to try Shinkai. Whoever can run it, with the master key, may change every account.
 func accountCommand(conf config.Config) climd.Command {
 	id := climd.Flag{Name: "id", Usage: "account id", Required: true}
 	return climd.Command{
@@ -83,7 +82,7 @@ func accountCommand(conf config.Config) climd.Command {
 }
 
 func withAccounts(ctx context.Context, conf config.Config, do func(*shinkai.Accounts) error) error {
-	sk, _, pool, err := start(ctx, conf, os.Stderr) // stdout is for the account id
+	sk, _, pool, err := start(ctx, conf, os.Stderr)
 	if err != nil {
 		return err
 	}
@@ -99,7 +98,6 @@ func withAccount(ctx context.Context, conf config.Config, id string, do func(*sh
 	return withAccounts(ctx, conf, func(a *shinkai.Accounts) error { return do(a, parsed) })
 }
 
-// readPassword takes the environment first, else exactly one line of in. It never cuts a password silently.
 func readPassword(env string, in io.Reader) (string, error) {
 	if env != "" {
 		return env, nil

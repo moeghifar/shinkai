@@ -28,6 +28,7 @@ type Message struct {
 	Code                        Secret
 }
 
+// Permanent marks an error of a Sender that trying again cannot fix.
 type Permanent struct{ Err error }
 
 func (p Permanent) Error() string { return p.Err.Error() }
@@ -60,12 +61,11 @@ func SendersFrom(d DeliverySettings, getenv func(string) string) (Senders, error
 	return out, nil
 }
 
-// sendError is a failed sending without anything from the message or the answer of the server: both can hold the address.
 type sendError struct {
-	at     string // smtp login, api, ...
-	kind   string // last_error: timeout, refused, connect, tls, invalid
+	at     string
+	kind   string
 	status int
-	cause  error // only from connecting, before anything of the message was sent
+	cause  error
 }
 
 func (e *sendError) Error() string {
@@ -79,7 +79,6 @@ func (e *sendError) Error() string {
 	return s
 }
 
-// netError puts a failure of the network into a sendError.
 func netError(at string, err error) *sendError {
 	e := &sendError{at: at, kind: "connect"}
 	var ne net.Error
@@ -98,7 +97,7 @@ func netError(at string, err error) *sendError {
 
 type messenger struct {
 	s         *Shinkai
-	senders   map[string]Sender // by channel; only those that exist
+	senders   map[string]Sender
 	templates *templates
 	rate      minuteLimit
 	wakeup    chan struct{}
@@ -106,11 +105,10 @@ type messenger struct {
 
 const (
 	pollEvery          = 500 * time.Millisecond
-	defaultSendTimeout = 15 * time.Second // for your own Sender without a delivery block
-	storeTimeout       = 10 * time.Second // to write the result, also while stopping
+	defaultSendTimeout = 15 * time.Second
+	storeTimeout       = 10 * time.Second
 )
 
-// newMessenger loads and checks the templates and the delivery settings.
 func newMessenger(s *Shinkai, senders Senders) (*messenger, error) {
 	q := s.set.Delivery.Queue
 	if q.Workers < 1 || q.MaxPerMinute < 1 || q.Lease <= 0 {
@@ -166,7 +164,6 @@ func (m *messenger) channels(method string, o *OTPSettings) []string {
 	return o.Channels
 }
 
-// needed says if a login can come to this code method: as a step, or to confirm before something is added.
 func (m *messenger) needed(method string) bool {
 	set := m.s.set
 	adds := set.MFA.Mode == "required"
@@ -188,7 +185,6 @@ func (m *messenger) needed(method string) bool {
 		slices.ContainsFunc(set.Identity.Identifiers, func(i Identifier) bool { return i.Type == kind })
 }
 
-// locale returns the wish if it is configured, else the default.
 func (m *messenger) locale(wish string) string {
 	if slices.Contains(m.s.set.I18n.Locales, wish) {
 		return wish
@@ -196,7 +192,6 @@ func (m *messenger) locale(wish string) string {
 	return m.s.set.I18n.Default
 }
 
-// wake lets a worker look at the queue now. Call it after the commit of ask or notice. It never blocks.
 func (m *messenger) wake() {
 	select {
 	case m.wakeup <- struct{}{}:
@@ -204,7 +199,6 @@ func (m *messenger) wake() {
 	}
 }
 
-// run sends codes and notices until ctx ends. A message that was started is finished first.
 func (m *messenger) run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	for range m.s.set.Delivery.Queue.Workers {
@@ -229,10 +223,9 @@ func (m *messenger) run(ctx context.Context) error {
 	return nil
 }
 
-// work sends at most one message, codes first. busy: there may be more.
 func (m *messenger) work(ctx context.Context) (busy bool, err error) {
 	defer func() {
-		if recover() != nil { // the value could hold a secret
+		if recover() != nil {
 			busy, err = false, errors.New("a worker panicked")
 		}
 	}()
@@ -258,7 +251,6 @@ func (m *messenger) work(ctx context.Context) (busy bool, err error) {
 	return false, nil
 }
 
-// deliver sends one message. kind "" = sent. err is safe to show.
 func (m *messenger) deliver(ctx context.Context, channel string, msg Message) (kind string, permanent bool, err error) {
 	d, timeout := m.s.set.Delivery, defaultSendTimeout
 	switch {
@@ -269,7 +261,6 @@ func (m *messenger) deliver(ctx context.Context, channel string, msg Message) (k
 	case channel == "whatsapp" && d.WhatsApp != nil:
 		timeout = d.WhatsApp.SendTimeout.D()
 	}
-	// a stop of the service must not cut a message in half
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	defer func() {
@@ -292,10 +283,9 @@ func (m *messenger) deliver(ctx context.Context, channel string, msg Message) (k
 	default:
 		kind = "refused"
 	}
-	return kind, permanent, errors.New("sender: " + kind) // the text of a foreign sender may hold the address
+	return kind, permanent, errors.New("sender: " + kind)
 }
 
-// result reports the end of one message.
 func (m *messenger) result(ctx context.Context, e Event, kind string, err error) {
 	e.Result = "ok"
 	if kind != "" {
@@ -315,7 +305,7 @@ type minuteLimit struct {
 	mu           sync.Mutex
 	max          int
 	start        time.Time
-	total, other int // other: everything except proven
+	total, other int
 }
 
 func (l *minuteLimit) has(proven bool) bool {
@@ -331,7 +321,6 @@ func (l *minuteLimit) room(proven bool) bool {
 	return l.has(proven)
 }
 
-// take uses one place. If there is none, it says when the next minute starts.
 func (l *minuteLimit) take(proven bool) (ok bool, next time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

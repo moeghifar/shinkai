@@ -33,11 +33,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	sk, err := shinkai.New(ctx, shinkai.Config{Store: shinkai.PGX(pool), MasterKey: key}) // default settings: email and password
+	sk, err := shinkai.New(ctx, shinkai.Config{Store: shinkai.PGX(pool), MasterKey: key})
 	if err != nil {
 		log.Fatal(err)
 	}
-	go func() { // sends codes and cleans up
+	go func() {
 		if err := sk.Run(ctx); err != nil && ctx.Err() == nil {
 			log.Fatal(err)
 		}
@@ -62,5 +62,4 @@ func me(c fiber.Ctx) error {
 	return c.JSON(who)
 }
 
-// RequireSession says who the person is. What they may see is your decision, for example by who.AccountID.
 func salary(c fiber.Ctx) error { return c.JSON(fiber.Map{"salary": "a lot"}) }

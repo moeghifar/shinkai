@@ -22,9 +22,9 @@ type Config struct {
 
 	App struct {
 		Env     string `env:"APP_ENV" default:"local"`
-		Host    string `env:"APP_HOST"` // empty: every address of this machine
+		Host    string `env:"APP_HOST"`
 		Port    int    `env:"APP_PORT" default:"8080"`
-		TLSCert string `env:"SHINKAI_TLS_CERT"` // files; empty: a proxy in front does TLS
+		TLSCert string `env:"SHINKAI_TLS_CERT"`
 		TLSKey  string `env:"SHINKAI_TLS_KEY"`
 	}
 
@@ -41,7 +41,7 @@ type Config struct {
 	}
 
 	Shinkai struct {
-		File              string         `env:"SHINKAI_CONFIG"` // empty: the defaults
+		File              string         `env:"SHINKAI_CONFIG"`
 		MasterKey         shinkai.Secret `env:"SHINKAI_MASTER_KEY"`
 		PreviousMasterKey shinkai.Secret `env:"SHINKAI_PREVIOUS_MASTER_KEY"`
 	}
@@ -59,7 +59,7 @@ func load(c *Config) error {
 	err := envy.Load(c)
 	var number *strconv.NumError
 	if err != nil && !errors.As(err, &number) {
-		return errors.New("the .env file can't be read") // the cause may quote a secret from the file
+		return errors.New("the .env file can't be read")
 	}
 	if err != nil {
 		return err
@@ -103,7 +103,6 @@ func (c Config) MasterKeys() (master, previous []byte, err error) {
 	return master, previous, err
 }
 
-// decodeKey reads 32 bytes as hex or base64, standard or url. The length tells them apart. Errors never hold the value.
 func decodeKey(name string, value shinkai.Secret) ([]byte, error) {
 	s := strings.TrimSpace(string(value))
 	if s == "" {

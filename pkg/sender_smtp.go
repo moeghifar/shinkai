@@ -24,7 +24,7 @@ type smtpSender struct {
 	from       *mail.Address
 	domain     string
 	user, pass string
-	roots      *x509.CertPool // tests only; nil = of the system
+	roots      *x509.CertPool
 }
 
 func newSMTPSender(set EmailSettings, getenv func(string) string) (*smtpSender, error) {
@@ -61,7 +61,6 @@ func newSMTPSender(set EmailSettings, getenv func(string) string) (*smtpSender, 
 	return s, nil
 }
 
-// plainAddress accepts exactly one address, without a name, a comment, quotes or anything that could end a line.
 func plainAddress(s string) bool {
 	for _, c := range []byte(s) {
 		if c <= ' ' || c > '~' || strings.IndexByte(`<>()[],;:\"`, c) >= 0 {
@@ -76,7 +75,7 @@ func (s *smtpSender) Send(ctx context.Context, m Message) error {
 	if !plainAddress(m.To) || strings.ContainsAny(m.Subject+m.ID, "\r\n") {
 		return Permanent{&sendError{at: "smtp", kind: "invalid"}}
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.set.SendTimeout.D()) // includes connecting
+	ctx, cancel := context.WithTimeout(ctx, s.set.SendTimeout.D())
 	defer cancel()
 	d := net.Dialer{Timeout: s.set.ConnectTimeout.D()}
 	raw, err := d.DialContext(ctx, "tcp", net.JoinHostPort(s.set.Host, strconv.Itoa(s.set.Port)))
@@ -84,7 +83,6 @@ func (s *smtpSender) Send(ctx context.Context, m Message) error {
 		return netError("smtp connect", err)
 	}
 	defer raw.Close()
-	// one end for every read and write from here, also when ctx is cancelled
 	stop := context.AfterFunc(ctx, func() { raw.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
 
@@ -101,14 +99,13 @@ func (s *smtpSender) Send(ctx context.Context, m Message) error {
 		return smtpError("smtp hello", err)
 	}
 	if s.set.TLS != "tls" {
-		if ok, _ := c.Extension("STARTTLS"); !ok { // never a login, address or code in clear
+		if ok, _ := c.Extension("STARTTLS"); !ok {
 			return &sendError{at: "smtp starttls is not offered", kind: "tls"}
 		}
 		if err := c.StartTLS(conf); err != nil {
 			return smtpError("smtp starttls", err)
 		}
 	}
-	// A refused login or sender is a mistake in the setup, so trying again can help: a notice must not be lost by it.
 	if s.user != "" {
 		if err := c.Auth(smtp.PlainAuth("", s.user, s.pass, s.set.Host)); err != nil {
 			return smtpError("smtp login", err)
@@ -130,11 +127,10 @@ func (s *smtpSender) Send(ctx context.Context, m Message) error {
 	if err := w.Close(); err != nil {
 		return smtpFinal("smtp data", err)
 	}
-	c.Quit() // the server has the mail; a bad goodbye changes nothing
+	c.Quit()
 	return nil
 }
 
-// smtpError drops the answer of the server: it often repeats the address.
 func smtpError(at string, err error) *sendError {
 	var t *textproto.Error
 	if errors.As(err, &t) {
@@ -143,7 +139,6 @@ func smtpError(at string, err error) *sendError {
 	return netError(at, err)
 }
 
-// smtpFinal: a 5xx to the receiver or the mail itself stays a 5xx.
 func smtpFinal(at string, err error) error {
 	e := smtpError(at, err)
 	if e.status >= 500 {

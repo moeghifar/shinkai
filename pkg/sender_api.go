@@ -14,9 +14,8 @@ import (
 	"time"
 )
 
-const apiAnswerMax = 64 << 10 // bytes of an answer that are read at all
+const apiAnswerMax = 64 << 10
 
-// apiSender works with any provider that takes a message as a JSON POST.
 type apiSender struct {
 	url     string
 	headers http.Header
@@ -37,7 +36,7 @@ func newAPISender(set APISettings, getenv func(string) string) (*apiSender, erro
 	}
 	u, err := url.Parse(set.URL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-		return nil, errors.New("url must be a plain https address") // without the url: it could hold a key
+		return nil, errors.New("url must be a plain https address")
 	}
 	if set.SendTimeout <= 0 {
 		return nil, errors.New("send_timeout must be positive")
@@ -68,7 +67,6 @@ func newAPISender(set APISettings, getenv func(string) string) (*apiSender, erro
 		a.headers.Set(name, v)
 	}
 
-	// every placeholder must be known, and a message without receiver or code is useless
 	seen := map[string]bool{}
 	fillStrings(set.Body, func(s string) string {
 		for _, p := range placeholder.FindAllString(s, -1) {
@@ -88,7 +86,6 @@ func newAPISender(set APISettings, getenv func(string) string) (*apiSender, erro
 	}
 
 	a.client = &http.Client{
-		// a redirect would carry the code and the key somewhere else
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{ForceAttemptHTTP2: true, MaxResponseHeaderBytes: apiAnswerMax,
 			IdleConnTimeout: 90 * time.Second},
@@ -96,7 +93,6 @@ func newAPISender(set APISettings, getenv func(string) string) (*apiSender, erro
 	return a, nil
 }
 
-// fillStrings copies decoded JSON and changes only the string values, so a value can never change the JSON around it.
 func fillStrings(v any, f func(string) string) any {
 	switch x := v.(type) {
 	case string:
@@ -143,7 +139,7 @@ func (a *apiSender) Send(ctx context.Context, m Message) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode/100 == 2 {
-		io.CopyN(io.Discard, res.Body, apiAnswerMax) // only so that the connection can be used again
+		io.CopyN(io.Discard, res.Body, apiAnswerMax)
 		return nil
 	}
 	e := &sendError{at: "api", kind: "refused", status: res.StatusCode}
