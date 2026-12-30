@@ -11,6 +11,13 @@ You say in one JSON file how people log in: password, code by message, PIN, auth
 
 > **Not ready for real users yet.** The login works, but refresh and logout come next, and nobody outside has tested it. Try it with made-up data.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".docs/images/signin-dark.png">
+  <img src=".docs/images/signin-light.png" alt="A sign-in page on Shinkai: email and password on the left, the logo large on the right">
+</picture>
+
+The page above is from Shinkai UI, a separate project with ready pages. The engine itself has no pages.
+
 ## How it works
 
 ```mermaid

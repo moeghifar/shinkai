@@ -195,15 +195,18 @@ func TestForwardedHeaders(t *testing.T) {
 			}
 		},
 	}
+	// Each case is a subtest, so its service ends with it: all at once need more connections than PostgreSQL has by default.
 	for name, f := range spoof {
-		s := newService(t, object{"trusted_proxies": []string{}})
-		if n := limited(s, f); n < 30 {
-			t.Errorf("no trusted proxy, %s: only %d of 130 were limited, so a header changed the IP", name, n)
-		}
-		a := s.client()
-		a.typ = "web"
-		got := a.password("x@example.com", wrongPW, header("Origin", "https://evil.example"), header("X-Forwarded-Host", "evil.example"), header("X-Forwarded-Proto", "https"))
-		want(t, "no trusted proxy, forwarded host", got, 403, "ORIGIN-FORBIDDEN")
+		t.Run("no trusted proxy, "+name, func(t *testing.T) {
+			s := newService(t, object{"trusted_proxies": []string{}})
+			if n := limited(s, f); n < 30 {
+				t.Errorf("no trusted proxy, %s: only %d of 130 were limited, so a header changed the IP", name, n)
+			}
+			a := s.client()
+			a.typ = "web"
+			got := a.password("x@example.com", wrongPW, header("Origin", "https://evil.example"), header("X-Forwarded-Host", "evil.example"), header("X-Forwarded-Proto", "https"))
+			want(t, "no trusted proxy, forwarded host", got, 403, "ORIGIN-FORBIDDEN")
+		})
 	}
 	proxy := map[string]func(i int, r *http.Request){
 		"made-up entries before the real one": func(i int, r *http.Request) { r.Header.Set("X-Forwarded-For", fake(i)+", 10.0.0.9, 198.51.100.7") },
@@ -218,9 +221,11 @@ func TestForwardedHeaders(t *testing.T) {
 		"ports": func(i int, r *http.Request) { r.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.7:%d", i+1000)) },
 	}
 	for name, f := range proxy {
-		if n := limited(newService(t), f); n < 30 {
-			t.Errorf("behind a proxy, %s: only %d of 130 were limited", name, n)
-		}
+		t.Run("behind a proxy, "+name, func(t *testing.T) {
+			if n := limited(newService(t), f); n < 30 {
+				t.Errorf("behind a proxy, %s: only %d of 130 were limited", name, n)
+			}
+		})
 	}
 	if n := limited(newService(t), func(i int, r *http.Request) { r.Header.Set("X-Forwarded-For", fake(i)) }); n != 0 {
 		t.Errorf("control: 130 different clients behind the proxy, %d were limited", n)

@@ -13,7 +13,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 | Sessions | 5 | 0 | 1 |
 | Session refresh | 1 | 0 | 3 |
 | Logout | 0 | 1 | 1 |
-| Account | 8 | 3 | 5 |
+| Account | 9 | 3 | 5 |
 | OIDC | 0 | 1 | 2 |
 | Passkey and device lock | 0 | 1 | 2 |
 | Codes and notices | 8 | 0 | 0 |
@@ -25,7 +25,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 | Speed | 6 | 0 | 0 |
 | Tests | 3 | 2 | 3 |
 | Docs | 4 | 1 | 0 |
-| **Total** | **92** | **12** | **27** |
+| **Total** | **93** | **12** | **27** |
 
 ## Feature Login
 - Login API: `POST /v1/login` [v]
