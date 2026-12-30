@@ -31,6 +31,7 @@ Login ways are combined in one config file: password, code by email or phone, OI
 | **[Features](features.md)** | What is built, partly built, not built? One line each | matches the code |
 | **[Shinkai and the others](comparison.md)** | Where is it ahead of other login projects, and what does it lack? | read 2026-12-30 |
 | **[Roadmap](roadmap.md)** | The checklist of everything that comes next, in order | plan |
+| **[Logo](logo/README.md)** | Which logo file do I use where? | final |
 
 "Outline" means: the direction is agreed, and details are settled when that part is built, right after the login.
 

@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".docs/logo/shinkai-lockup-dark.svg">
+  <img src=".docs/logo/shinkai-lockup-light.svg" alt="Shinkai" width="360">
+</picture>
+
 # Shinkai
 
 Shinkai is a slim login service written in Go. You import it into your own project, or run it as a standalone service. It needs PostgreSQL 18 and nothing else.
