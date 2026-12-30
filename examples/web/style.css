@@ -1,8 +1,0 @@
-:root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
-main { max-width: 22rem; margin: 10vh auto; padding: 0 1rem; }
-h1:focus { outline: none; }
-form { display: grid; gap: .5rem; }
-[hidden] { display: none; }
-input, button { font: inherit; padding: .6rem; }
-button { margin-top: .5rem; cursor: pointer; }
-#problem:not(:empty) { border-left: .25rem solid #c62828; padding-left: .75rem; }

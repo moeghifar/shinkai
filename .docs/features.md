@@ -20,12 +20,12 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 | Protection against attacks | 13 | 0 | 3 |
 | Encryption and keys | 6 | 0 | 1 |
 | Configuration | 4 | 1 | 0 |
-| Ways to use it | 7 | 1 | 1 |
+| Ways to use it | 7 | 0 | 1 |
 | Database | 4 | 0 | 2 |
 | Speed | 6 | 0 | 0 |
 | Tests | 3 | 2 | 3 |
 | Docs | 4 | 1 | 0 |
-| **Total** | **93** | **12** | **27** |
+| **Total** | **93** | **11** | **27** |
 
 ## Feature Login
 - Login API: `POST /v1/login` [v]
@@ -160,7 +160,6 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - Health checks: `GET /livez`, `GET /readyz` [v]
 - Docker image, and Docker Compose to try it [v]
 - Example client for the command line [v]
-- Browser file to copy into your frontend, and an example login page [~] tried in Chromium with password and PIN only
 - Licence (Apache 2.0) and a security policy [v]
 - Published release with a version number [ ]
 
@@ -193,6 +192,6 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 ## Feature Docs
 - README with a quick start [v]
 - Design, configuration, security and known risks [v]
-- Guides: using the API, and building the frontend [v]
+- Guide: using the API [v]
 - Performance, standards, comparison with other projects, roadmap [v]
 - API file `openapi.yaml` [~] every answer of the tests matches it; the health checks are missing

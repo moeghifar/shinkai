@@ -38,7 +38,7 @@ Where Shinkai is ahead of other login projects, and what it lacks. Read this bef
 
 **Equal, not ahead:** the server decides the next step (Hanko, Kratos and Authgear do it too), authenticator apps, recovery codes, sessions that can be ended on the server, "one SQL database only" (Kratos needs no more).
 
-**The price of point 5:** your client must hold a key and sign. In a browser [shinkai.js](../examples/web/shinkai.js) does it; a mobile app must write it. Kratos, Hanko and Supabase need no cryptography in the client.
+**The price of point 5:** your client must hold a key and sign. In a browser [shinkai.js](https://github.com/moeghifar/shinkai-web/blob/main/web/shared/shinkai.js) does it; a mobile app must write it. Kratos, Hanko and Supabase need no cryptography in the client.
 
 ## What Shinkai lacks
 

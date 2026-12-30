@@ -1,6 +1,6 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".docs/logo/shinkai-lockup-dark.svg">
-  <img src=".docs/logo/shinkai-lockup-light.svg" alt="Shinkai" width="360">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/moeghifar/shinkai-web/main/docs/logo/shinkai-lockup-dark.svg">
+  <img src="https://raw.githubusercontent.com/moeghifar/shinkai-web/main/docs/logo/shinkai-lockup-light.svg" alt="Shinkai" width="360">
 </picture>
 
 # Shinkai
@@ -11,12 +11,7 @@ You say in one JSON file how people log in: password, code by message, PIN, auth
 
 > **Not ready for real users yet.** The login works, but refresh and logout come next, and nobody outside has tested it. Try it with made-up data.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".docs/images/session-dark.png">
-  <img src=".docs/images/session-light.png" alt="A sign-in page on Shinkai, and beside it every call to the server: an attempt to skip the second step is refused with 401">
-</picture>
-
-The page above is from [Shinkai Web](https://github.com/moeghifar/shinkai-web), a separate project with ready sign-in pages, an example session and an admin console. The engine itself has no pages.
+This repository is the backend only. Sign-in pages, an example session and an admin console are in [Shinkai Web](https://github.com/moeghifar/shinkai-web).
 
 ## How it works
 
@@ -138,7 +133,6 @@ Without settings you get email and password. Pass your JSON file through `shinka
 | [examples/xttp](examples/xttp/main.go) | all routes, and pages that need a session or a second step |
 | [examples/fiber](examples/fiber/main.go) | a plain Fiber app with your own paths |
 | [examples/direct](examples/direct/main.go) | a login from Go code, without HTTP |
-| [examples/web](examples/web/main.go) | a login page in the browser |
 | [examples/client](examples/client/main.go) | a client that signs its calls like a mobile app |
 
 To run the server examples, set `DB_DSN` and `SHINKAI_MASTER_KEY`, then run `go run . db up` and `go run . account create`, as below.
@@ -193,8 +187,7 @@ Good to know:
 - [Login, step by step](.docs/modules/login/README.md)
 - [Security](.docs/architecture/security.md) and the [review with known risks](.docs/review.md)
 - [Standards followed and open gaps](.docs/compliance.md), [performance](.docs/performance.md)
-- [Using the API](.docs/usage.md), the [frontend guide](.docs/frontend.md) and [recorded logins](.docs/flows.md)
-- [Design system](.docs/design.md): colours, type and logo
+- [Using the API](.docs/usage.md) and [recorded logins](.docs/flows.md); for browsers the [frontend guide](https://github.com/moeghifar/shinkai-web/blob/main/docs/frontend.md) in Shinkai Web
 - [What is built](.docs/features.md), [what comes next](.docs/roadmap.md), and [Shinkai next to other projects](.docs/comparison.md)
 
 ## Security and licence

@@ -28,7 +28,7 @@ What comes next, in order. Tick a box when its tests pass, not when the code exi
 - [x] Session check, cookies for web, tokens for mobile
 - [x] Limits, hidden accounts, encryption, device signature on every call
 - [x] Speed: shared reads, optional cache, measured to 100 million accounts
-- [x] Docs: usage, frontend, recorded flows, standards, comparison
+- [x] Docs: usage, recorded flows, standards, comparison
 - [ ] Pull request opened, and the checks on GitHub green for the first time
 - [ ] Private vulnerability reporting switched on in the repository settings
 
@@ -47,7 +47,6 @@ One design: all three share the session row and the device key. Outline: [Sessio
 - [ ] **Logout** `POST /v1/logout`: ends this session by access **or** refresh token, clears both cookies, 204 also without a session
 - [ ] **Sign out everywhere** `POST /v1/logout/all` and `Session.EndAll` in Go
 - [ ] **Lost device key** (browser data cleared, new phone): written down and tested. The session is dead, the device counts as new
-- [ ] `shinkai.js`: refresh by itself, one tab at a time (`navigator.locks`), `logout()`
 - [ ] Session check and attack tests also run with the session cache on
 - [ ] An unknown or ended token gives an event, limited per IP
 
@@ -101,7 +100,6 @@ The only method that a fake login page can't use. Without it there is no "AAL2 b
 - [ ] **Passkey** (WebAuthn) as first step and as second step
   - [ ] user verification required; counter and backup flags stored
   - [ ] add, name and remove passkeys in the settings calls
-  - [ ] `shinkai.js` does the browser part
 - [ ] **Device lock**: fingerprint, face or phone PIN unlocks a key in the phone's hardware, with attestation
 - [ ] **Reference code for mobile**: Kotlin and Swift for the device key and the signature (raw `r||s`, 65-byte key)
 - [ ] A config can require a phishing-resistant method
@@ -153,7 +151,6 @@ Things most projects don't have, or keep for a paid edition.
 
 **Easier to use**
 
-- [ ] A ready login page to copy, in plain HTML and for React
 - [ ] `shinkai doctor`: checks config, proxy headers, TLS, mail sending and clock, and says what to fix
 - [ ] A guide for moving from another system, with password hashes
 

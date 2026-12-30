@@ -17,7 +17,6 @@ Login ways are combined in one config file: password, code by email or phone, OI
 | ↳ [Security](architecture/security.md) | How are data, keys and passwords protected? Which limits apply? | final for login |
 | **[Using the API](usage.md)** | Which call comes next after the login? With examples | matches the code |
 | **[Recorded login flows](flows.md)** | Every scenario call by call, as it really ran, with real mails and authenticator codes | recorded |
-| **[Frontend guide](frontend.md)** | How do I build the login page or app, safely and easily? | matches the code |
 | **[Login](modules/login/README.md)** | Options, the calls, every step, creating the session | final |
 | ↳ [PIN and MFA](modules/login/pin-and-mfa.md) | PIN in the login, MFA methods, adding a missing one | final |
 | ↳ [OIDC](modules/login/oidc.md) | Login with a provider, joining accounts, merging data | final, not built |
@@ -31,8 +30,6 @@ Login ways are combined in one config file: password, code by email or phone, OI
 | **[Features](features.md)** | What is built, partly built, not built? One line each | matches the code |
 | **[Shinkai and the others](comparison.md)** | Where is it ahead of other login projects, and what does it lack? | read 2026-12-30 |
 | **[Roadmap](roadmap.md)** | The checklist of everything that comes next, in order | plan |
-| **[Logo](logo/README.md)** | Which logo file do I use where? | final |
-| **[Design system](design.md)** | Which colours and type go together, on light and dark? | final |
 
 "Outline" means: the direction is agreed, and details are settled when that part is built, right after the login.
 
@@ -43,7 +40,7 @@ Files for tools:
 
 ## How to read it
 
-**You build a login page or an app?** Start with [Using the API](usage.md): which call, and when. Then the [frontend guide](frontend.md).
+**You build a login page or an app?** Start with [Using the API](usage.md): which call, and when. Then the [frontend guide](https://github.com/moeghifar/shinkai-web/blob/main/docs/frontend.md).
 
 1. [Architecture](architecture/README.md): the idea and the [decisions with their reasons](architecture/README.md#decisions-and-reasons).
 2. [Login](modules/login/README.md), then the page of each method you use.

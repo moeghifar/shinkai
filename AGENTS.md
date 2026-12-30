@@ -30,8 +30,10 @@ examples/  small programs that use pkg           test/      end-to-end, load, sc
 4. **No personal data, password, code, token or key in logs or errors.**
 5. **Reads outside a transaction go through singleflight:** cache, then shared query, then database.
 6. **PostgreSQL only.** No Redis. Ask before adding any dependency.
-7. **The repo root stays almost empty.** Code goes into `pkg/`, `cmd/`, `examples/` or `test/`.
-8. **Secrets never enter git.** Real values stay out of code, docs, logs and commits.
+7. **Backend only.** No pages, styles, browser scripts, logos or pictures here: they belong in
+   [shinkai-web](https://github.com/moeghifar/shinkai-web). The only HTML is the mail templates in `pkg/templates`.
+8. **The repo root stays almost empty.** Code goes into `pkg/`, `cmd/`, `examples/` or `test/`.
+9. **Secrets never enter git.** Real values stay out of code, docs, logs and commits.
 
 ## Verify before reporting done
 

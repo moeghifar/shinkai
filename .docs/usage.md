@@ -100,7 +100,7 @@ After a correct step, checks 4 and 5 run once more with the row locked, and the 
 
 **Why isn't the ticket a cookie?** It isn't needed: the signature protects it already. Without a cookie, another website can't make the browser send it along, and two tabs can't mix up their logins.
 
-**One thing no login can stop:** a bad script on your own login page sees what the person types. See the rules in the [frontend guide](frontend.md#rules-that-keep-it-safe).
+**One thing no login can stop:** a bad script on your own login page sees what the person types. See the rules in the [frontend guide](https://github.com/moeghifar/shinkai-web/blob/main/docs/frontend.md#rules-that-keep-it-safe).
 
 These cases are tested against the real service: [steps_test.go](../test/security/steps_test.go) and [web_test.go](../test/security/web_test.go).
 
@@ -268,7 +268,7 @@ else showError(res)
 
 The loop is shortened: `/challenge` and `/setup` can fail too, see below. For `phone_otp`, `/challenge` also needs the `channel`.
 
-A page that works, for password and PIN: [examples/web](../examples/web). An example for the command line: [examples/client](../examples/client).
+Pages that work: [Shinkai Web](https://github.com/moeghifar/shinkai-web). An example for the command line: [examples/client](../examples/client).
 
 **After the 200:** on `web` the browser keeps the session in cookies that scripts can't read. A `mobile` app gets `access_token` and `refresh_token` and sends `Authorization: Bearer <access_token>`. Ask `GET /v1/session` who is signed in. The session lasts 1 hour by default. Refresh and logout aren't built yet. If the 200 has `mfa_setup`, tell the person that they'll need MFA from `until` on, or after `logins_left` more logins.
 
@@ -304,4 +304,4 @@ One rule for all four calls: the header `Device-Signature` holds the signature o
 
 So every byte of every body is signed, the password and the first call too. In the first call the body also holds the public key and the time of the device (`device.signed_at`), and a body older than 5 minutes is refused.
 
-For the browser, copy [shinkai.js](../examples/web/shinkai.js): it does all of this, see the [frontend guide](frontend.md). The rules are in [HTTP conventions](architecture/http.md#device-signature).
+For the browser, copy [shinkai.js](https://github.com/moeghifar/shinkai-web/blob/main/web/shared/shinkai.js): it does all of this, see the [frontend guide](https://github.com/moeghifar/shinkai-web/blob/main/docs/frontend.md). The rules are in [HTTP conventions](architecture/http.md#device-signature).

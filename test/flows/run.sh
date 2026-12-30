@@ -563,7 +563,7 @@ printf '%s\n%s' shinkai/v1/login "\$hash" | sign phone        # the first step
 printf '%s\n%s' shinkai/v1/login/step "\$hash" | sign phone   # every later call: /step, /challenge, /setup
 \`\`\`
 
-In a browser, [shinkai.js](../examples/web/shinkai.js) does the same.
+In a browser, [shinkai.js](https://github.com/moeghifar/shinkai-web/blob/main/web/shared/shinkai.js) does the same.
 EOF
   cat "$T/body.md"
 } >"$OUT"
