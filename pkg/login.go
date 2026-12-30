@@ -50,23 +50,35 @@ func clientIP(ip string) (netip.Addr, error) {
 	return a.Unmap().WithZone(""), nil
 }
 
-// Start is the first step.
-func (l *Login) Start(ctx context.Context, in LoginInput) (*LoginResult, error) {
-	return call(ctx, l.s, "login", CodeFailed, func(ctx context.Context, ev *Event) (*LoginResult, error) { return l.start(ctx, ev, in) })
+// Start is the first step. The body is a LoginInput.
+func (l *Login) Start(ctx context.Context, c SignedCall) (*LoginResult, error) {
+	return call(ctx, l.s, "login", CodeFailed, func(ctx context.Context, ev *Event) (*LoginResult, error) { return l.start(ctx, ev, c) })
 }
 
-func (l *Login) start(ctx context.Context, ev *Event, in LoginInput) (*LoginResult, error) {
+func (l *Login) start(ctx context.Context, ev *Event, c SignedCall) (*LoginResult, error) {
 	s := l.s
-	ip, err := clientIP(in.IP)
+	ip, err := clientIP(c.IP)
 	if err != nil {
 		return nil, err
 	}
 	ev.IP = ip.String()
+	var in LoginInput
+	ev.Reason = "bad_request"
+	if err := strictJSON(c.Body, &in); err != nil {
+		return nil, invalid("", err)
+	}
+	if t := in.Device.Type; t != "web" && t != "mobile" {
+		return nil, invalid("/device/type", nil)
+	} else if c.Web != (t == "web") {
+		ev.Reason = "origin"
+		return nil, fail(CodeOriginForbidden, nil)
+	}
+	ev.Reason = ""
 	if _, ok := s.rules.option(in.Method); !ok {
 		return nil, fail(CodeMethodOff, nil)
 	}
 	ev.Method = in.Method
-	dev, err := s.firstDevice(in)
+	dev, err := s.firstDevice(in, c)
 	if err != nil {
 		return nil, err
 	}
@@ -80,12 +92,10 @@ func (l *Login) start(ctx context.Context, ev *Event, in LoginInput) (*LoginResu
 	return l.firstCode(ctx, ev, in, dev, ip)
 }
 
-func (s *Shinkai) firstDevice(in LoginInput) (*device, error) {
+// firstDevice checks the fields, then that the key in the body signed exactly this body.
+func (s *Shinkai) firstDevice(in LoginInput, c SignedCall) (*device, error) {
 	d := in.Device
 	bad := func(field string) error { return invalid("/device/"+field, nil) }
-	if d.Type != "web" && d.Type != "mobile" {
-		return nil, bad("type")
-	}
 	if len(in.Identifier) > 512 || strings.ContainsAny(in.Identifier, "\r\n") {
 		return nil, invalid("/identifier", nil)
 	}
@@ -99,8 +109,9 @@ func (s *Shinkai) firstDevice(in LoginInput) (*device, error) {
 	if !ok || !validKey(key) {
 		return nil, bad("key")
 	}
-	if !verifyDevice(key, d.Signature, "shinkai/v1/login", in.Method, in.Identifier, d.Type, d.SignedAt) {
-		return nil, bad("signature")
+	sum := sha256.Sum256(c.Body)
+	if !verifyDevice(key, c.Signature, "shinkai/v1/login", base64.RawURLEncoding.EncodeToString(sum[:])) {
+		return nil, invalid("", errors.New("Device-Signature is not of this key over this body"))
 	}
 	at, err := time.Parse(time.RFC3339, d.SignedAt)
 	now := time.Now()
@@ -335,7 +346,7 @@ type ticket struct {
 	ip   netip.Addr
 }
 
-func (l *Login) open(ctx context.Context, ev *Event, c TicketCall, name string) (*ticket, error) {
+func (l *Login) open(ctx context.Context, ev *Event, c SignedCall, name string) (*ticket, error) {
 	s, t := l.s, &ticket{}
 	var err error
 	if t.ip, err = clientIP(c.IP); err != nil {
@@ -419,7 +430,7 @@ func (s *Shinkai) owns(a *Account) (h has) {
 }
 
 // Challenge sends a code, or sends it again.
-func (l *Login) Challenge(ctx context.Context, c TicketCall) (*ChallengeResult, error) {
+func (l *Login) Challenge(ctx context.Context, c SignedCall) (*ChallengeResult, error) {
 	return call(ctx, l.s, "challenge", CodeFailed, func(ctx context.Context, ev *Event) (*ChallengeResult, error) {
 		s := l.s
 		t, err := l.open(ctx, ev, c, "challenge")
@@ -516,7 +527,7 @@ func expiredRow(err error) error {
 }
 
 // Setup starts adding a PIN or MFA method that is needed but missing. nil result: there is nothing to show.
-func (l *Login) Setup(ctx context.Context, c TicketCall) (*SetupResult, error) {
+func (l *Login) Setup(ctx context.Context, c SignedCall) (*SetupResult, error) {
 	return call(ctx, l.s, "setup", CodeFailed, func(ctx context.Context, ev *Event) (*SetupResult, error) {
 		s := l.s
 		t, err := l.open(ctx, ev, c, "setup")

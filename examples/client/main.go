@@ -99,7 +99,7 @@ func (c *client) login(method, identifier string) (*shinkai.SignedIn, error) {
 	first := map[string]any{
 		"method":     method,
 		"identifier": identifier,
-		"device":     c.dev.FirstStep("mobile", method, identifier, time.Now()),
+		"device":     c.dev.FirstStep("mobile", time.Now()),
 	}
 	switch method {
 	case shinkai.MethodPassword:
@@ -115,7 +115,7 @@ func (c *client) login(method, identifier string) (*shinkai.SignedIn, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := c.send("/v1/login", body, "")
+	res, err := c.send("/v1/login", body, c.dev.SignCall("shinkai/v1/login", body))
 	for {
 		if err != nil {
 			return nil, err
@@ -268,7 +268,7 @@ func (c *client) withTicket(call string, ticket shinkai.Secret, fields map[strin
 	if err != nil {
 		return nil, err
 	}
-	return c.send("/v1/login/"+call, body, c.dev.TicketCall("shinkai/v1/login/"+call, body))
+	return c.send("/v1/login/"+call, body, c.dev.SignCall("shinkai/v1/login/"+call, body))
 }
 
 func (c *client) send(path string, body []byte, signature string) (*answer, error) {

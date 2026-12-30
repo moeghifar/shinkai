@@ -1,6 +1,8 @@
 package e2e
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -210,23 +212,33 @@ func testLogin(t *testing.T) {
 	check(t, "device signature of the first step: missing, old, for other data", "login 8", func(c *C) {
 		p := d.create(c)
 		a := newApp(c, loose, "mobile")
-		sign := func(kind, method, id string, at time.Time) fields {
-			return fields{"password": p.password, "device": a.dev.FirstStep(kind, method, id, at)}
+		at := func(t time.Time) []byte {
+			b, _ := json.Marshal(fields{"method": "identifier_password", "identifier": p.email, "password": p.password, "device": a.dev.FirstStep("mobile", t)})
+			return b
 		}
 		now := time.Now()
-		noSig := a.dev.FirstStep("mobile", "identifier_password", p.email, now)
-		noSig.Signature = ""
-		foreign := newApp(c, loose, "mobile").dev.FirstStep("mobile", "identifier_password", p.email, now)
-		foreign.Key = a.dev.PublicKey()
-		moved := a.dev.FirstStep("mobile", "identifier_password", p.email, now)
-		moved.SignedAt = now.Add(time.Second).UTC().Format(time.RFC3339)
-		for name, f := range map[string]fields{
-			"no signature": {"password": p.password, "device": noSig}, "signed by another key": {"password": p.password, "device": foreign},
-			"time changed after signing": {"password": p.password, "device": moved}, "signed for another method": sign("mobile", "email_otp", p.email, now),
-			"signed for another identifier": sign("mobile", "identifier_password", stranger().email, now),
-			"6 minutes old":                 sign("mobile", "identifier_password", p.email, now.Add(-6*time.Minute)), "6 minutes ahead": sign("mobile", "identifier_password", p.email, now.Add(6*time.Minute)),
+		good := at(now)
+		sig := func(v string) map[string]string { return map[string]string{"Device-Signature": v} }
+		own := a.dev.SignCall("shinkai/v1/login", good)
+		changed := func(old, new string) []byte { return bytes.Replace(good, []byte(old), []byte(new), 1) }
+		for name, x := range map[string]struct {
+			body []byte
+			h    map[string]string
+		}{
+			"no signature":                     {good, sig("")},
+			"signed by another key":            {good, sig(newApp(c, loose, "mobile").dev.SignCall("shinkai/v1/login", good))},
+			"signed for another call":          {good, sig(a.dev.SignCall("shinkai/v1/login/step", good))},
+			"time changed after signing":       {changed(`"signed_at":"2`, `"signed_at":"3`), sig(own)},
+			"identifier changed after signing": {changed(p.email, stranger().email), sig(own)},
+			"password changed after signing":   {changed(p.password, p.password+"x"), sig(own)},
+			"a field added after signing":      {changed(`{"`, `{"locale":"id","`), sig(own)},
+			"6 minutes old":                    {at(now.Add(-6 * time.Minute)), nil},
+			"6 minutes ahead":                  {at(now.Add(6 * time.Minute)), nil},
 		} {
-			r := c.want(name, a.send("POST", "/login", a.firstBody("identifier_password", p.email, f), nil), 400, "LOGIN-VALIDATION")
+			if bytes.Equal(x.body, good) != (x.h != nil && !strings.Contains(name, "after signing")) {
+				c.Fatalf("%s: the test does not change what it says", name)
+			}
+			r := c.want(name, a.send("POST", "/login", x.body, x.h), 400, "LOGIN-VALIDATION")
 			if strings.Contains(name, "minutes") && r.Errors[0].Meta.ServerTime == "" {
 				c.Errorf("%s: meta.server_time is missing", name)
 			}
@@ -234,8 +246,8 @@ func testLogin(t *testing.T) {
 		if d.sessions(c, p) != 0 {
 			c.Errorf("a session exists")
 		}
-		a.signedIn(d, p, a.first("identifier_password", p.email, sign("mobile", "identifier_password", p.email, now.Add(-4*time.Minute))), 1, "identifier_password")
-		c.proved("7 wrong signatures 400, a wrong clock is told the server time; control: 4 minutes old 200")
+		a.signedIn(d, p, a.send("POST", "/login", at(now.Add(-4*time.Minute)), nil), 1, "identifier_password")
+		c.proved("9 wrong signatures 400: the whole body is signed, a wrong clock is told the server time; control: 4 minutes old 200")
 	})
 
 	check(t, "device signature of a call with a ticket: missing, other call, body, device", "login 8, login 7", func(c *C) {

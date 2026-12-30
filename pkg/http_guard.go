@@ -29,6 +29,7 @@ type httpGuard struct {
 	s       *Shinkai
 	proxies []netip.Prefix
 	origins []string
+	public  string   // public_origin, in the spelling of parseOrigin
 	locales []string // the default first
 	match   language.Matcher
 }
@@ -49,6 +50,7 @@ func (s *Shinkai) guard() *httpGuard {
 			g.origins = append(g.origins, v)
 		}
 	}
+	g.public, _ = parseOrigin(s.set.PublicOrigin)
 	g.locales, g.match = localeMatcher(s.set.I18n)
 	return g
 }
@@ -167,8 +169,12 @@ func parseOrigin(s string) (string, bool) {
 	return u.Scheme + "://" + host, true
 }
 
-// ownOrigin is how the browser sees this server. The forwarded headers count only from a trusted proxy.
+// ownOrigin is how the browser sees this server: public_origin, and nothing of the request then.
+// Without it the Host header, and the forwarded headers only from a trusted proxy.
 func (g *httpGuard) ownOrigin(c fiber.Ctx) (string, bool) {
+	if g.public != "" {
+		return g.public, true
+	}
 	scheme, host := "http", string(c.Request().Header.Host())
 	if c.RequestCtx().IsTLS() {
 		scheme = "https"
@@ -232,45 +238,21 @@ func (g *httpGuard) body(c fiber.Ctx, limit int) ([]byte, error) {
 	return bytes.Clone(b), nil
 }
 
-// readLogin checks and reads the first step.
-func (g *httpGuard) readLogin(c fiber.Ctx) (in LoginInput, web bool, err error) {
-	const action = "login"
+// readCall reads a signed call. The JSON is decoded later, from the bytes that the device signed.
+func (g *httpGuard) readCall(c fiber.Ctx, action string, limit int) (SignedCall, error) {
 	web, ok := g.origin(c)
 	if !ok {
-		return in, false, g.refuse(c, action, fail(CodeOriginForbidden, nil), "origin")
-	}
-	b, err := g.body(c, maxBody)
-	if err == nil {
-		err = strictJSON(b, &in)
-	}
-	if err != nil {
-		return in, false, g.refuse(c, action, invalid("", err), "bad_request")
-	}
-	if in.Device.Type != "web" && in.Device.Type != "mobile" {
-		return in, false, g.refuse(c, action, invalid("/device/type", nil), "bad_request")
-	}
-	if web != (in.Device.Type == "web") {
-		return in, false, g.refuse(c, action, fail(CodeOriginForbidden, nil), "origin")
-	}
-	in.IP = g.clientIP(c)
-	return in, web, nil
-}
-
-// readTicket reads a call with a ticket. The JSON is decoded later, from the bytes that the device signed.
-func (g *httpGuard) readTicket(c fiber.Ctx, action string, limit int) (TicketCall, error) {
-	web, ok := g.origin(c)
-	if !ok {
-		return TicketCall{}, g.refuse(c, action, fail(CodeOriginForbidden, nil), "origin")
+		return SignedCall{}, g.refuse(c, action, fail(CodeOriginForbidden, nil), "origin")
 	}
 	sig := headerLines(c, "Device-Signature")
 	if len(sig) > 1 {
-		return TicketCall{}, g.refuse(c, action, invalid("", errors.New("repeated Device-Signature")), "bad_request")
+		return SignedCall{}, g.refuse(c, action, invalid("", errors.New("repeated Device-Signature")), "bad_request")
 	}
 	b, err := g.body(c, limit)
 	if err != nil {
-		return TicketCall{}, g.refuse(c, action, invalid("", err), "bad_request")
+		return SignedCall{}, g.refuse(c, action, invalid("", err), "bad_request")
 	}
-	return TicketCall{IP: g.clientIP(c), Body: b, Signature: strings.Join(sig, ""), Web: web}, nil
+	return SignedCall{IP: g.clientIP(c), Body: b, Signature: strings.Join(sig, ""), Web: web}, nil
 }
 
 // readToken takes the access token from the cookie or from Authorization: Bearer, never from both.

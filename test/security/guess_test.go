@@ -173,34 +173,57 @@ func TestCodeGuessesWithThePassword(t *testing.T) {
 	}
 }
 
+// During a block of the address the first try of a new code is still checked, but only after a proven step.
+// As a first step it would be a free guess for every stranger; and a locked method stays locked.
 func TestFirstTryOfACodeSurvivesTheBlock(t *testing.T) {
-	s := newService(t, codeFirst...)
+	s := newService(t, methods("email_otp"), options(option("", "identifier_password", "email_otp"), option("", "email_otp")))
 	s.person("ana@example.com")
-	owner := s.client()
-	a := owner.email("ana@example.com")
-	code := s.mail.code(t, "ana@example.com", 1)
-	s.exec(`UPDATE shinkai_attempts SET tries = 10, banned_until = now() + interval '1 day'`)
-	s.exec(`INSERT INTO shinkai_attempts (kind, lookup_hash, tries, banned_until, reset_at) SELECT 'email_otp', lookup_hash, 10, now() + interval '1 day', now() + interval '7 days' FROM shinkai_otp
-		ON CONFLICT DO NOTHING`)
+	mails := 0
+	block := func(until string) {
+		s.exec(`INSERT INTO shinkai_attempts (kind, lookup_hash, tries, banned_until, reset_at)
+			SELECT DISTINCT 'email_otp', lookup_hash, 10, ` + until + `, now() + interval '7 days' FROM shinkai_otp
+			ON CONFLICT (kind, lookup_hash) DO UPDATE SET tries = 10, banned_until = excluded.banned_until`)
+	}
+	withPassword := func() (*client, answer, string) {
+		s.exec(`DELETE FROM shinkai_devices`)
+		s.exec(`DELETE FROM shinkai_sessions`)
+		s.exec(`UPDATE shinkai_otp SET resend_at = now()`)
+		c := s.client()
+		a := c.password("ana@example.com", password)
+		want(t, "code after the password", c.call("challenge", a.ticket(), "email_otp"), 202, "")
+		mails++
+		return c, a, s.mail.code(t, "ana@example.com", mails)
+	}
+
+	stranger := s.client()
+	a := stranger.email("ana@example.com")
+	mails++
+	code := s.mail.code(t, "ana@example.com", mails)
+	block(`now() + interval '1 day'`)
+	want(t, "first step, right code, blocked", stranger.call("step", a.ticket(), "email_otp", "code", code), 429, "LOGIN-RATE-LIMITED")
+
+	owner, a, code := withPassword()
+	block(`now() + interval '1 day'`)
 	all := parallel(40, func(int) answer {
 		x := *owner
 		x.ip = nextIP()
 		return x.call("step", a.ticket(), "email_otp", "code", code)
 	})
-	won := tally(all)["200 "]
-	if won != 1 || s.liveSessions(nil) != 1 {
-		t.Errorf("a fresh code during a block: %v", tally(all))
+	if won := tally(all)["200 "]; won != 1 || s.liveSessions(nil) != 1 {
+		t.Errorf("a fresh code after the password, during a block: %v", tally(all))
 	}
-	s.exec(`DELETE FROM shinkai_devices`)
-	s.exec(`DELETE FROM shinkai_sessions`)
-	s.exec(`UPDATE shinkai_otp SET resend_at = now()`)
-	b := s.client()
-	a = b.email("ana@example.com")
-	code = s.mail.code(t, "ana@example.com", 2)
-	s.exec(`INSERT INTO shinkai_attempts (kind, lookup_hash, tries, banned_until, reset_at) SELECT 'email_otp', lookup_hash, 10, now() + interval '1 day', now() + interval '7 days' FROM shinkai_otp
-		ON CONFLICT (kind, lookup_hash) DO UPDATE SET tries = 10, banned_until = excluded.banned_until`)
+
+	b, a, code := withPassword()
+	block(`now() + interval '1 day'`)
 	want(t, "first try wrong", b.call("step", a.ticket(), "email_otp", "code", notCode(code)), 401, "LOGIN-CODE-INVALID")
 	want(t, "second try right, blocked", b.call("step", a.ticket(), "email_otp", "code", code), 429, "LOGIN-RATE-LIMITED")
+	if n := scan[int](s, `SELECT max(tries) FROM shinkai_attempts WHERE kind = 'email_otp'`); n != 11 {
+		t.Errorf("the wrong try during the block was not counted: tries %d, want 11", n)
+	}
+
+	c, a, code := withPassword()
+	block(`'infinity'::timestamptz`)
+	want(t, "locked, first try right", c.call("step", a.ticket(), "email_otp", "code", code), 429, "LOGIN-RATE-LIMITED")
 }
 
 func TestMFAGuesses(t *testing.T) {

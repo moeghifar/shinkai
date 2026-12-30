@@ -35,6 +35,8 @@ type msgStore struct {
 	tries    int
 	counts   int
 	blocked  bool
+	forever  bool
+	late     int // wrong tries counted during a block
 	countErr error
 	identity map[string]string
 	queued   []NoticeEvent
@@ -79,9 +81,16 @@ func (f *msgStore) CountCode(_ context.Context, _ []byte, _ time.Duration, tries
 func (f *msgStore) Count(context.Context, string, []byte, CountRule) (Counted, error) {
 	f.counts++
 	if f.blocked {
+		if f.forever {
+			return Counted{Forever: true}, f.countErr
+		}
 		return Counted{BlockedFor: 1500 * time.Millisecond}, f.countErr
 	}
 	return Counted{OK: true, Tries: f.counts}, f.countErr
+}
+func (f *msgStore) CountBlocked(context.Context, string, []byte, int) error {
+	f.late++
+	return nil
 }
 func (f *msgStore) Identity(context.Context, uuid.UUID) (map[string]string, error) {
 	return f.identity, nil
@@ -280,17 +289,27 @@ func TestMsgAskAndCheck(t *testing.T) {
 		{"with a space", 0, false, "login", good[:5] + " ", CodeCodeInvalid},
 		{"last try", 4, false, "login", good, ""},
 		{"no tries left", 5, false, "login", good, CodeCodeInvalid},
-		{"blocked, first try, correct", 0, true, "login", good, ""},
-		{"blocked, first try, wrong", 0, true, "login", wrong, CodeCodeInvalid},
-		{"blocked, second try, correct", 1, true, "login", good, CodeRateLimited},
+		{"blocked, first step, first try, correct", 0, true, "login", good, CodeRateLimited},
+		{"blocked, after a step, first try, correct", 0, true, "login", good, ""},
+		{"blocked, after a step, first try, wrong", 0, true, "login", wrong, CodeCodeInvalid},
+		{"blocked, after a step, second try, correct", 1, true, "login", good, CodeRateLimited},
+		{"locked, after a step, first try, correct", 0, true, "login", good, CodeRateLimited},
 	} {
-		r.st.tries, r.st.blocked, r.st.counts = x.tries, x.blocked, 0
+		r.st.tries, r.st.blocked, r.st.counts, r.st.late = x.tries, x.blocked, 0, 0
+		r.st.forever = strings.HasPrefix(x.name, "locked")
+		l.Done = nil
+		if strings.Contains(x.name, "after a step") {
+			l.Done = []string{MethodPassword}
+		}
 		_, err := r.check(ctx, l, MethodEmailOTP, x.purpose, x.code, c)
 		if x.want == "" && err != nil || x.want != "" && !IsCode(err, x.want) {
 			t.Errorf("%s: %v", x.name, err)
 		}
 		if want := min(1, 5-x.tries); r.st.counts != want {
 			t.Errorf("%s: counted %d times for the address, want %d", x.name, r.st.counts, want)
+		}
+		if want := strings.HasSuffix(x.name, "after a step, first try, wrong"); (r.st.late == 1) != want {
+			t.Errorf("%s: counted %d times during the block", x.name, r.st.late)
 		}
 	}
 	r.st.tries, r.st.blocked, r.st.countErr = 0, false, errors.New("database is down")

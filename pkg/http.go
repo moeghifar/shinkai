@@ -26,12 +26,9 @@ import (
 // above BodyLimit, unknown paths, and 415 with StrictContentType.
 func (s *Shinkai) Mount(api *xttp.API) {
 	// Only for the document. The handlers read the headers and the signed bytes themselves.
-	type Origin struct {
-		Origin string `header:"Origin" doc:"Needed for web: the own host or one of trusted_origins. Refused for mobile."`
-	}
 	type Signed struct {
 		Origin    string `header:"Origin" doc:"Needed for web: the own host or one of trusted_origins. Refused for mobile."`
-		Signature string `header:"Device-Signature" doc:"Always needed. ECDSA P-256 with SHA-256 over 2 lines: the name of the call, such as shinkai/v1/login/step, and the SHA-256 of the body exactly as sent, as base64url."`
+		Signature string `header:"Device-Signature" doc:"Always needed. ECDSA P-256 with SHA-256 over 2 lines: the name of the call (shinkai/v1/login for the first step, then shinkai/v1/login/step and so on), and the SHA-256 of the body exactly as sent, as base64url."`
 	}
 	type ChallengeRequest struct {
 		Ticket  string `json:"ticket"`
@@ -63,7 +60,7 @@ func (s *Shinkai) Mount(api *xttp.API) {
 			Summary:   "What the login page can show",
 			Responses: responses(map[int]any{200: optionsBody{}}, 500), Handler: s.OptionsHandler()},
 		xttp.Route{Method: fiber.MethodPost, Path: "/login", OperationID: "loginStart", Tags: login,
-			Summary: "First step", Headers: Origin{}, Body: LoginInput{},
+			Summary: "First step", Headers: Signed{}, Body: LoginInput{},
 			Responses: responses(map[int]any{200: signedIn, 202: missing}, 400, 401, 403, 429, 500, 503), Handler: s.LoginHandler()},
 		xttp.Route{Method: fiber.MethodPost, Path: "/login/challenge", OperationID: "loginChallenge", Tags: login,
 			Summary: "Send a code, or get the text to sign", Headers: Signed{}, Body: ChallengeRequest{},
@@ -92,22 +89,22 @@ func (s *Shinkai) OptionsHandler() fiber.Handler {
 func (s *Shinkai) LoginHandler() fiber.Handler {
 	g := s.guard()
 	return g.handle("login", CodeFailed, func(c fiber.Ctx) error {
-		in, web, err := g.readLogin(c)
+		call, err := g.readCall(c, "login", maxBody)
 		if err != nil {
 			return err
 		}
-		res, err := s.Login.Start(c.Context(), in)
+		res, err := s.Login.Start(c.Context(), call)
 		if err != nil {
 			return err
 		}
-		return writeLogin(c, res, web)
+		return writeLogin(c, res, call.Web)
 	})
 }
 
 func (s *Shinkai) ChallengeHandler() fiber.Handler {
 	g := s.guard()
 	return g.handle("challenge", CodeFailed, func(c fiber.Ctx) error {
-		call, err := g.readTicket(c, "challenge", maxBody)
+		call, err := g.readCall(c, "challenge", maxBody)
 		if err != nil {
 			return err
 		}
@@ -125,7 +122,7 @@ func (s *Shinkai) ChallengeHandler() fiber.Handler {
 func (s *Shinkai) StepHandler() fiber.Handler {
 	g := s.guard()
 	return g.handle("step", CodeFailed, func(c fiber.Ctx) error {
-		call, err := g.readTicket(c, "step", maxStepBody)
+		call, err := g.readCall(c, "step", maxStepBody)
 		if err != nil {
 			return err
 		}
@@ -140,7 +137,7 @@ func (s *Shinkai) StepHandler() fiber.Handler {
 func (s *Shinkai) SetupHandler() fiber.Handler {
 	g := s.guard()
 	return g.handle("setup", CodeFailed, func(c fiber.Ctx) error {
-		call, err := g.readTicket(c, "setup", maxBody)
+		call, err := g.readCall(c, "setup", maxBody)
 		if err != nil {
 			return err
 		}

@@ -1,6 +1,7 @@
 package security
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -64,18 +65,18 @@ func TestStepsCannotBeSkipped(t *testing.T) {
 
 	body := []byte(fmt.Sprintf(`{"ticket":%q,"method":"pin","pin":%q}`, tk, pin))
 	sig := func(call string, b []byte) change {
-		return header("Device-Signature", c.dev.TicketCall("shinkai/v1/login/"+call, b))
+		return header("Device-Signature", c.dev.SignCall("shinkai/v1/login/"+call, b))
 	}
 	step := func(b []byte, with ...change) answer { return c.send("POST", "/v1/login/step", b, with...) }
 	bad("no signature", step(body), 401, E)
 	bad("empty signature", step(body, header("Device-Signature", "")), 401, E)
 	bad("signature of another call", step(body, sig("challenge", body)), 401, E)
-	bad("signature of the first step", step(body, header("Device-Signature", c.dev.FirstStep("mobile", "pin", "", time.Now()).Signature)), 401, E)
+	bad("signature for the first step", step(body, header("Device-Signature", c.dev.SignCall("shinkai/v1/login", body))), 401, E)
 	guess := []byte(strings.Replace(string(body), pin, "000000", 1))
 	bad("body changed after signing", step(body, sig("step", guess)), 401, E)
 	bad("a space added", step(append([]byte(" "), body...), sig("step", body)), 401, E)
 	bad("a line feed added", step(append(body[:len(body):len(body)], '\n'), sig("step", body)), 401, E)
-	good := c.dev.TicketCall("shinkai/v1/login/step", body)
+	good := c.dev.SignCall("shinkai/v1/login/step", body)
 	bad("signature with padding", step(body, header("Device-Signature", good+"==")), 401, E)
 	bad("two signatures", step(body, func(r *http.Request) { r.Header["Device-Signature"] = []string{good, good} }), 400, V)
 	bad("signature zero", step(body, header("Device-Signature", strings.Repeat("A", 86))), 401, E)
@@ -192,26 +193,45 @@ func TestJSONBodies(t *testing.T) {
 		json.Unmarshal(b, &x)
 		change(x)
 		b, _ = json.Marshal(x)
-		return s.client().send("POST", "/v1/login", b)
+		return s.client().send("POST", "/v1/login", c.signFirst(b)) // signed by the device of the first body, after the change
+	}
+	plain, _ := json.Marshal(m)
+	if a := s.client().send("POST", "/v1/login", c.signFirst(plain)); a.status != 202 || a.ticket() == "" {
+		t.Errorf("control: signed again, unchanged: %v", a)
+	}
+	s.exec(`DELETE FROM shinkai_sessions`)
+	// every part of the body is signed: changed after signing, each of these is refused
+	for name, old := range map[string]string{"identifier": "ana@", "identifier with a space": `"ana@`, "password": password,
+		"time": `"signed_at":"2`, "method": "identifier_password"} {
+		changed := bytes.Replace(plain, []byte(old), []byte(old+"x"), 1)
+		switch old {
+		case "ana@":
+			changed = bytes.Replace(plain, []byte(old), []byte("budi@"), 1)
+		case `"ana@`:
+			changed = bytes.Replace(plain, []byte(old), []byte(`" ana@`), 1)
+		case `"signed_at":"2`:
+			changed = bytes.Replace(plain, []byte(old), []byte(`"signed_at":"3`), 1)
+		}
+		a := s.client().send("POST", "/v1/login", changed, header("Device-Signature", firstSig(plain)))
+		if bytes.Equal(changed, plain) || a.status != 400 && a.status != 403 {
+			t.Errorf("first step, %s changed after signing: %v", name, a)
+		}
 	}
 	dev := func(k string, v any) func(map[string]any) {
 		return func(x map[string]any) { x["device"].(map[string]any)[k] = v }
 	}
 	for name, f := range map[string]func(map[string]any){
-		"identifier changed":      func(x map[string]any) { x["identifier"] = "budi@example.com" },
-		"identifier with a space": func(x map[string]any) { x["identifier"] = " ana@example.com" },
-		"method changed":          func(x map[string]any) { x["method"] = "email_otp"; delete(x, "password") },
-		"type changed":            dev("type", "web"),
-		"type unknown":            dev("type", "admin"),
-		"time changed":            dev("signed_at", time.Now().Add(time.Second).UTC().Format(time.RFC3339)),
-		"no signature":            dev("signature", ""),
-		"no key":                  dev("key", ""),
-		"key of someone else":     dev("key", s.client().dev.PublicKey()),
-		"key not on the curve":    dev("key", "BA"+strings.Repeat("A", 85)),
-		"ip in the body":          func(x map[string]any) { x["ip"] = "1.1.1.1" },
-		"IP in the body":          func(x map[string]any) { x["IP"] = "1.1.1.1" },
-		"channel":                 func(x map[string]any) { x["channel"] = "sms" },
-		"locale":                  func(x map[string]any) { x["locale"] = "../../etc" },
+		"type changed":          dev("type", "web"),
+		"type unknown":          dev("type", "admin"),
+		"time without a zone":   dev("signed_at", time.Now().UTC().Format("2006-01-02T15:04:05")),
+		"signature in the body": dev("signature", "x"),
+		"no key":                dev("key", ""),
+		"key of someone else":   dev("key", s.client().dev.PublicKey()),
+		"key not on the curve":  dev("key", "BA"+strings.Repeat("A", 85)),
+		"ip in the body":        func(x map[string]any) { x["ip"] = "1.1.1.1" },
+		"IP in the body":        func(x map[string]any) { x["IP"] = "1.1.1.1" },
+		"channel":               func(x map[string]any) { x["channel"] = "sms" },
+		"locale":                func(x map[string]any) { x["locale"] = "../../etc" },
 	} {
 		if a := first(f); a.status != 400 && a.status != 403 {
 			t.Errorf("first step, %s: %v", name, a)
@@ -220,14 +240,15 @@ func TestJSONBodies(t *testing.T) {
 	for _, d := range []time.Duration{-6 * time.Minute, 6 * time.Minute} {
 		x := s.client()
 		b, _ := json.Marshal(object{"method": "identifier_password", "identifier": "ana@example.com", "password": password,
-			"device": x.dev.FirstStep("mobile", "identifier_password", "ana@example.com", time.Now().Add(d))})
-		a := x.send("POST", "/v1/login", b)
+			"device": x.dev.FirstStep("mobile", time.Now().Add(d))})
+		a := x.send("POST", "/v1/login", x.signFirst(b))
 		want(t, "signed "+d.String()+" away", a, 400, "LOGIN-VALIDATION")
 	}
 	x := s.client()
 	b, _ := json.Marshal(object{"method": "identifier_password", "identifier": "ana@example.com\nmobile", "password": password,
-		"device": x.dev.FirstStep("mobile", "identifier_password", "ana@example.com\nmobile", time.Now())})
-	want(t, "line feed in the identifier", x.send("POST", "/v1/login", b), 400, "LOGIN-VALIDATION")
+		"device": x.dev.FirstStep("mobile", time.Now())})
+	want(t, "line feed in the identifier", x.send("POST", "/v1/login", x.signFirst(b)), 400, "LOGIN-VALIDATION")
+	want(t, "no signature", x.send("POST", "/v1/login", x.firstBody("identifier_password", "ana@example.com", password), func(r *http.Request) { r.Header.Del("Device-Signature") }), 400, "LOGIN-VALIDATION")
 	s.noSession("changed first steps")
 }
 

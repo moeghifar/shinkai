@@ -39,7 +39,7 @@ To check, the server calculates the code again and compares. The worker calculat
 
 - A code is dead after one correct use, after `tries_per_code` wrong tries, after `ttl`, and when the same login asks for a new one. `ttl` starts with the request, also while the message waits.
 - Every try is counted before it is compared, for the code and for the address ([Limits](../../architecture/security.md#limits)). A try in a login without a living code is refused and counts nothing.
-- **The first try of each code is never refused by a block of the address.** Otherwise a stranger could use up the tries and kill the code you just received. The price: at most 58 guesses on one address on the first day and 38 on each day after, instead of 30 and 10, each with a chance of 1 in 1,000,000. Someone who also knows the password has a second sending place: at most 86 and 66.
+- **After a proven step, the first try of each code is not refused by a block of the address.** Example: you gave the right password on a new phone, and the next step is a code by email. A stranger who used up the tries of your address can't kill the code you just received. A wrong first try still counts, so these tries end at `lock_after` too. **As a first step there is no such exception:** every new code would be a free guess for anyone who knows the address. So with a code as the only step, one address gets at most 30 guesses on the first day and 10 on each day after, each with a chance of 1 in 1,000,000, and after 100 wrong tries in a row the method is locked ([Throttle](../../architecture/configuration.md#throttle)).
 
 ### How flooding is stopped
 
@@ -59,7 +59,7 @@ With only one, a stranger who knows your email could always take it just before 
 | `open` | first steps from unknown devices, and codes for an OIDC join or new account. Anybody can ask |
 | `proven` | after a correct first step, and first steps from a known device |
 
-So one address never has more than 2 rows. A stranger can only disturb `open`. A code that you already have keeps working for its first try, whatever the stranger does.
+So one address never has more than 2 rows. A stranger can only disturb `open`. A code that you asked for after a proven step keeps working for its first try, whatever the stranger does.
 
 ## Sending
 

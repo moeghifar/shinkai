@@ -295,9 +295,13 @@ Three things people get wrong:
 
 Each device makes one key pair and keeps it. That is why a stolen ticket is useless on another device.
 
-| Call | Where the signature goes | What you sign, lines separated by `\n` |
-|---|---|---|
-| `/login` | `device.signature` in the body | `shinkai/v1/login`, `method`, `identifier`, `type`, `signed_at` |
-| `/login/step`, `/login/challenge`, `/login/setup` | header `Device-Signature` | the call, such as `shinkai/v1/login/step`, and the SHA-256 of the body as base64url |
+One rule for all four calls: the header `Device-Signature` holds the signature over 2 lines, separated by `\n`.
+
+| Line | What |
+|---|---|
+| 1 | the name of the call: `shinkai/v1/login`, `shinkai/v1/login/step`, `shinkai/v1/login/challenge` or `shinkai/v1/login/setup` |
+| 2 | the SHA-256 of the body exactly as you send it, as base64url |
+
+So every byte of every body is signed, the password and the first call too. In the first call the body also holds the public key and the time of the device (`device.signed_at`), and a body older than 5 minutes is refused.
 
 For the browser, copy [shinkai.js](../examples/web/shinkai.js): it does all of this, see the [frontend guide](frontend.md). The rules are in [HTTP conventions](architecture/http.md#device-signature).

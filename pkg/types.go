@@ -35,15 +35,14 @@ func (SetupResult) LogValue() slog.Value { return slog.StringValue("[redacted]")
 func (Message) LogValue() slog.Value     { return slog.StringValue("[redacted]") }
 
 // Device identifies the client. Key is a P-256 public key (65 bytes, base64url without =).
-// Signature covers 5 lines: shinkai/v1/login, method, identifier as sent, type, signed_at.
+// SignedAt is the time of the device, RFC 3339: an old body is refused.
 type Device struct {
-	Type      string `json:"type"` // web, mobile
-	Key       string `json:"key"`
-	SignedAt  string `json:"signed_at"`
-	Signature string `json:"signature"`
+	Type     string `json:"type"` // web, mobile
+	Key      string `json:"key"`
+	SignedAt string `json:"signed_at"`
 }
 
-// LoginInput is the first step.
+// LoginInput is the body of the first step. The device signs the whole body, like every later call: see SignedCall.
 type LoginInput struct {
 	Method     string `json:"method"`
 	Identifier string `json:"identifier,omitempty"`
@@ -51,14 +50,13 @@ type LoginInput struct {
 	Locale     string `json:"locale,omitempty"`
 	Channel    string `json:"channel,omitempty"` // phone_otp: sms, whatsapp
 	Device     Device `json:"device"`
-
-	IP string `json:"-"` // of the client; required
 }
 
-// TicketCall is every call after the first step. Body is the JSON exactly as the device signed it, so
-// nothing is used that the signature doesn't cover. Signature is the header Device-Signature.
-type TicketCall struct {
-	IP        string
+// SignedCall is every call of a login, the first step too. Body is the JSON exactly as the device signed it, so
+// nothing is used that the signature doesn't cover. Signature is the header Device-Signature: the device key signs
+// 2 lines, the name of the call (shinkai/v1/login, shinkai/v1/login/step, ...) and SHA-256 of Body as base64url.
+type SignedCall struct {
+	IP        string // of the client; required
 	Body      []byte
 	Signature string
 	Web       bool // the client is a browser: the Origin was checked. Direct callers set it to the device type they serve

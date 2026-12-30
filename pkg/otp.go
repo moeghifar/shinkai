@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"time"
 
@@ -78,12 +77,19 @@ func (m *messenger) check(ctx context.Context, l *LoginRow, method, purpose, cod
 	if err != nil {
 		return Counted{}, fail(CodeFailed, err)
 	}
-	// a stranger who used up the tries of the address must not kill a code that was just received
-	if !n.OK && row.Tries != 1 {
-		return n, wait(CodeRateLimited, int(math.Ceil(n.BlockedFor.Seconds())))
+	// A stranger who used up the tries of the address must not kill the code of somebody who already proved a step:
+	// the first try of that code is still checked. Not for a first step, where it would be a free guess per code,
+	// and not when the method is locked.
+	if !n.OK && (n.Forever || row.Tries != 1 || len(l.Done) == 0) {
+		return n, blocked(CodeRateLimited, n)
 	}
 	want := m.s.keys.code(purpose, l.Lookup, row.Salt, row.At, o.Digits)
 	if o.Digits < 1 || len(want) != o.Digits || subtle.ConstantTimeCompare([]byte(want), []byte(code)) != 1 {
+		if !n.OK { // the first try during a block: it counts, so these tries end at lock_after too
+			if err := m.s.store.CountBlocked(ctx, c.kind, c.hash, c.rule.LockAfter); err != nil {
+				return n, fail(CodeFailed, err)
+			}
+		}
 		return n, fail(CodeCodeInvalid, errors.New("wrong code"))
 	}
 	return n, nil

@@ -96,7 +96,7 @@ sk, err := shinkai.New(ctx, shinkai.Config{
 })
 sk.Mount(api.Group("/v1"))               // 1. xttp: all routes
 app.Post("/masuk", sk.LoginHandler())    // 2. Fiber: your own paths
-res, err := sk.Login.Start(ctx, in)      // 3. direct call, also Challenge, Step, Setup
+res, err := sk.Login.Start(ctx, call)    // 3. direct call, also Challenge, Step, Setup
 go sk.Run(ctx)                           // sends the codes and cleans up
 ```
 

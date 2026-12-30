@@ -457,8 +457,13 @@ func (b *bench) login(ctx context.Context, email string) error {
 		return err
 	}
 	n := signIP.Add(1)
-	res, err := b.sk.Login.Start(ctx, shinkai.LoginInput{Method: shinkai.MethodPassword, Identifier: email, Password: password,
-		Device: shinkai.Device(d.FirstStep("mobile", shinkai.MethodPassword, email, time.Now())), IP: fmt.Sprintf("10.%d.%d.%d", n>>16&255, n>>8&255, n&255)})
+	body, err := json.Marshal(shinkai.LoginInput{Method: shinkai.MethodPassword, Identifier: email, Password: password,
+		Device: shinkai.Device(d.FirstStep("mobile", time.Now()))})
+	if err != nil {
+		return err
+	}
+	res, err := b.sk.Login.Start(ctx, shinkai.SignedCall{IP: fmt.Sprintf("10.%d.%d.%d", n>>16&255, n>>8&255, n&255),
+		Body: body, Signature: d.SignCall("shinkai/v1/login", body)})
 	if err != nil {
 		return err
 	}

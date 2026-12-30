@@ -73,9 +73,8 @@ export class Login {
     this.#ticket = '';
     const { publicKey } = await deviceKey();
     const key = base64url(await crypto.subtle.exportKey('raw', publicKey));
-    const signed_at = new Date().toISOString();
-    const signature = await sign('shinkai/v1/login', method, fields.identifier ?? '', 'web', signed_at);
-    return this.#follow(await this.#send('/v1/login', JSON.stringify({ method, ...fields, device: { type: 'web', key, signed_at, signature } })));
+    const device = { type: 'web', key, signed_at: new Date().toISOString() };
+    return this.#follow(await this.#signed('/v1/login', { method, ...fields, device }));
   }
 
   // typed is the code or the PIN. After a wrong one, call it again.
@@ -106,11 +105,13 @@ export class Login {
     return { done: false, action, methods, sent: answer.sent, resendAfter: answer.resend_after };
   }
 
-  // Every call with a ticket is signed over the body exactly as it is sent.
-  async #withTicket(call, fields) {
-    const body = JSON.stringify({ ticket: this.#ticket, ...fields });
+  #withTicket(call, fields) { return this.#signed(`/v1/login/${call}`, { ticket: this.#ticket, ...fields }); }
+
+  // Every call of a login is signed the same way: the name of the call, and the hash of the body exactly as it is sent.
+  async #signed(path, fields) {
+    const body = JSON.stringify(fields);
     const hash = base64url(await crypto.subtle.digest('SHA-256', text.encode(body)));
-    return this.#send(`/v1/login/${call}`, body, { 'Device-Signature': await sign(`shinkai/v1/login/${call}`, hash) });
+    return this.#send(path, body, { 'Device-Signature': await sign('shinkai' + path, hash) });
   }
 
   async #send(path, body, headers) {

@@ -460,6 +460,23 @@ func TestStoreCount(t *testing.T) {
 	e.is(count("lock", lock), Counted{Tries: 3, Forever: true})
 	e.is(count("nodelays", CountRule{TriesPerDelay: 1, ResetAfter: time.Hour}).Forever, true)
 
+	// lock_after: from that many tries in a row the block is for ever, whatever the delays say
+	after := CountRule{TriesPerDelay: 2, Delays: []time.Duration{time.Minute}, FinalWait: time.Hour, ResetAfter: 100 * time.Hour, LockAfter: 5}
+	e.is(count("after", after), Counted{OK: true, Tries: 1})
+	e.is(count("after", after), Counted{OK: true, Tries: 2, BlockedFor: time.Minute})
+	e.ok(e.CountBlocked(ctx, "after", h, after.LockAfter)) // a try that was checked during the block
+	e.is(count("after", after).Forever, false)
+	endBlock()
+	e.is(count("after", after), Counted{OK: true, Tries: 4, BlockedFor: time.Hour})
+	e.ok(e.CountBlocked(ctx, "after", h, after.LockAfter))
+	e.is(count("after", after), Counted{Tries: 5, Forever: true})
+	e.ok(e.ClearCounts(ctx, []string{"after"}, [][]byte{h}))
+	for i := 1; i < 5; i++ {
+		e.is(count("after", after).Forever, false)
+		endBlock()
+	}
+	e.is(count("after", after), Counted{OK: true, Tries: 5, Forever: true})
+
 	// the number can't overflow, and keeps blocking
 	for _, tries := range []int{1999999999, 2147483647} {
 		e.sql(`UPDATE shinkai_attempts SET tries = $1, banned_until = NULL, updated_at = now() WHERE kind = 'pw'`, tries)

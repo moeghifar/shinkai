@@ -57,6 +57,8 @@ type Store interface {
 	Count(ctx context.Context, kind string, hash []byte, r CountRule) (Counted, error)
 	// TakeBack gives a correct try back; n is Counted.Tries of that try.
 	TakeBack(ctx context.Context, kind string, hash []byte, n int) error
+	// CountBlocked counts a wrong try that was checked during a block. From lockAfter tries on the block is for ever.
+	CountBlocked(ctx context.Context, kind string, hash []byte, lockAfter int) error
 	ClearCounts(ctx context.Context, kinds []string, hashes [][]byte) error // every pair of kind and hash
 
 	// running logins
@@ -151,6 +153,7 @@ type CountRule struct {
 	Delays        []time.Duration
 	FinalWait     time.Duration // 0 = until Unlock
 	ResetAfter    time.Duration
+	LockAfter     int // tries in a row until the block is for ever. 0 = never
 }
 
 type Counted struct {

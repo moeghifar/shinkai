@@ -112,14 +112,13 @@ func TestLogin(t *testing.T) {
 				if turn.path == "/v1/login" {
 					d := got["device"].(map[string]any)
 					key = d["key"].(string)
-					if d["type"] != "mobile" || !verify(t, key, d["signature"].(string), "shinkai/v1/login", tt.method, "budi@example.com", "mobile", d["signed_at"].(string)) {
-						t.Error("the signature of the first step is wrong")
+					if d["type"] != "mobile" || d["signed_at"] == "" {
+						t.Error("the device of the first step is wrong")
 					}
-				} else {
-					sum := sha256.Sum256(body)
-					if !verify(t, key, r.Header.Get("Device-Signature"), "shinkai"+turn.path, base64.RawURLEncoding.EncodeToString(sum[:])) {
-						t.Errorf("the signature of %s is wrong", turn.path)
-					}
+				}
+				sum := sha256.Sum256(body)
+				if !verify(t, key, r.Header.Get("Device-Signature"), "shinkai"+turn.path, base64.RawURLEncoding.EncodeToString(sum[:])) {
+					t.Errorf("the signature of %s is wrong", turn.path)
 				}
 				w.WriteHeader(turn.status)
 				io.WriteString(w, turn.answer)

@@ -246,16 +246,19 @@ func TestSmuggling(t *testing.T) {
 	s.person("ana@example.com")
 	hidden := "GET /v1/login/options HTTP/1.1\r\nHost: x\r\n\r\n"
 	body := func() string { return string(s.client().firstBody("identifier_password", "ana@example.com", password)) }
+	var b string // the body in use: head carries its signature
 	head := func(lines ...string) string {
-		return "POST /v1/login HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nX-Forwarded-For: " + nextIP() + "\r\n" + strings.Join(lines, "\r\n") + "\r\n\r\n"
+		return "POST /v1/login HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nDevice-Signature: " + firstSig([]byte(b)) +
+			"\r\nX-Forwarded-For: " + nextIP() + "\r\n" + strings.Join(lines, "\r\n") + "\r\n\r\n"
 	}
 	chunk := func(b string) string { return fmt.Sprintf("%x\r\n%s\r\n0\r\n\r\n", len(b), b) }
-	b := body()
+	b = body()
 	st, _ := s.raw(head(fmt.Sprintf("Content-Length: %d", len(b))) + b)
 	if !slices.Equal(st, []string{"HTTP/1.1 200"}) {
 		t.Fatalf("control: %v", st)
 	}
-	st, _ = s.raw(head("Transfer-Encoding: chunked") + chunk(body()))
+	b = body()
+	st, _ = s.raw(head("Transfer-Encoding: chunked") + chunk(b))
 	t.Logf("chunked body alone: %v", st)
 	s.exec(`DELETE FROM shinkai_sessions`)
 	b = body()

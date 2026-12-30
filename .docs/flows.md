@@ -5,7 +5,7 @@ wrote down the request and the answer. If an answer isn't the expected one, the 
 
 | | |
 |---|---|
-| Recorded | 2026-12-29 (UTC), commit `c42567e` |
+| Recorded | 2026-12-30 (UTC), commit `4deaaa7` with changes |
 | Service | `shinkai serve` on PostgreSQL 18, one config for each part A to E |
 | Mail | [Mailpit](https://mailpit.axllent.org) 1.35.1: Shinkai sends by SMTP with STARTTLS, the script reads the mailbox |
 | Authenticator | [Vaultwarden](https://github.com/dani-garcia/vaultwarden) 1.38.0 with the Bitwarden client `bw` 2026.11.2: it keeps the secret and makes the codes |
@@ -49,12 +49,10 @@ sign() {
     awk -F: '/INTEGER/ { printf "%064s", $4 }' | tr ' ' 0 | xxd -r -p | b64url
 }
 
-# POST /v1/login: device.signature covers 5 lines
-printf '%s\n%s\n%s\n%s\n%s' shinkai/v1/login "$method" "$identifier" "$type" "$signed_at" | sign phone
-
-# every call with a ticket: the header Device-Signature covers the call and the hash of the body
+# every call of a login: the header Device-Signature covers the name of the call and the hash of the body
 hash=$(printf '%s' "$body" | openssl dgst -sha256 -binary | b64url)
-printf 'shinkai/v1/login/%s\n%s' step "$hash" | sign phone
+printf '%s\n%s' shinkai/v1/login "$hash" | sign phone        # the first step
+printf '%s\n%s' shinkai/v1/login/step "$hash" | sign phone   # every later call: /step, /challenge, /setup
 ```
 
 In a browser, [shinkai.js](../examples/web/shinkai.js) does the same.
@@ -113,25 +111,26 @@ The shortest login: one call.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: xyXkGqX2…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"ana@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BMWgtfl1…","signed_at":"2026-12-29T18:37:03Z","signature":"EKfSRNP1…"}}'
+  -d '{"method":"identifier_password","identifier":"ana@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BPNKneBf…","signed_at":"2026-12-30T05:37:45Z"}}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c317-7242-7682-ae59-bd13fa6ab719",
-  "account_id": "01a2c317-711d-72fa-9778-77c02536b375",
+  "session_id": "01a2c574-5843-74c7-b7cb-6571043670ec",
+  "account_id": "01a2c574-5717-7bdc-9eb5-b8e04aa93284",
   "device_type": "mobile",
   "methods": [
     "identifier_password"
   ],
   "aal": 1,
-  "expires_at": "2026-12-29T19:37:03.427573Z",
-  "refresh_until": "2027-01-05T18:37:03.427573Z",
-  "refresh_nonce": "uO1_WAMM…",
-  "access_token": "IIROCAPh…",
-  "refresh_token": "nBGi_6Qp…"
+  "expires_at": "2026-12-30T06:37:46.052446Z",
+  "refresh_until": "2027-01-06T05:37:46.052446Z",
+  "refresh_nonce": "dSyGUaEG…",
+  "access_token": "c0Jmd1td…",
+  "refresh_token": "uVcysHIZ…"
 }
 ```
 
@@ -141,21 +140,21 @@ HTTP/1.1 200 OK
 
 ```sh
 curl -X GET http://localhost:55488/v1/session \
-  -H 'Authorization: Bearer IIROCAPh…'
+  -H 'Authorization: Bearer c0Jmd1td…'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c317-7242-7682-ae59-bd13fa6ab719",
-  "account_id": "01a2c317-711d-72fa-9778-77c02536b375",
+  "session_id": "01a2c574-5843-74c7-b7cb-6571043670ec",
+  "account_id": "01a2c574-5717-7bdc-9eb5-b8e04aa93284",
   "device_type": "mobile",
   "methods": [
     "identifier_password"
   ],
   "aal": 1,
-  "expires_at": "2026-12-29T19:37:03.427573Z",
-  "refresh_until": "2027-01-05T18:37:03.427573Z"
+  "expires_at": "2026-12-30T06:37:46.052446Z",
+  "refresh_until": "2027-01-06T05:37:46.052446Z"
 }
 ```
 
@@ -168,25 +167,26 @@ The same person on a new device. The browser must send `Origin`, and gets cookie
 ```sh
 curl -X POST http://localhost:55488/v1/login \
   -H 'Origin: http://localhost:55488' \
+  -H 'Device-Signature: Z0e7GwoT…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"ana@example.com","password":"kopi hitam tanpa gula","device":{"type":"web","key":"BHivJ4oi…","signed_at":"2026-12-29T18:37:03Z","signature":"LmMw4vTQ…"}}'
+  -d '{"method":"identifier_password","identifier":"ana@example.com","password":"kopi hitam tanpa gula","device":{"type":"web","key":"BK0V8_js…","signed_at":"2026-12-30T05:37:46Z"}}'
 ```
 ```http
 HTTP/1.1 200 OK
-Set-Cookie: __Host-shinkai=v3pYdZRE…; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax
-Set-Cookie: __Host-shinkai-refresh=1-1JcJRw…; Max-Age=604800; Path=/; HttpOnly; Secure; SameSite=Strict
+Set-Cookie: __Host-shinkai=ij_DIVGz…; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax
+Set-Cookie: __Host-shinkai-refresh=vauN5S3p…; Max-Age=604800; Path=/; HttpOnly; Secure; SameSite=Strict
 
 {
-  "session_id": "01a2c317-7454-781c-960a-f9e2379e78c7",
-  "account_id": "01a2c317-711d-72fa-9778-77c02536b375",
+  "session_id": "01a2c574-5a58-7bfd-9d37-ce4576f1497f",
+  "account_id": "01a2c574-5717-7bdc-9eb5-b8e04aa93284",
   "device_type": "web",
   "methods": [
     "identifier_password"
   ],
   "aal": 1,
-  "expires_at": "2026-12-29T19:37:03.957454Z",
-  "refresh_until": "2027-01-05T18:37:03.957454Z",
-  "refresh_nonce": "YaZTcErK…"
+  "expires_at": "2026-12-30T06:37:46.58568Z",
+  "refresh_until": "2027-01-06T05:37:46.58568Z",
+  "refresh_nonce": "XGHHC9FG…"
 }
 ```
 
@@ -196,21 +196,21 @@ No token in the answer: scripts on the page can never read it.
 
 ```sh
 curl -X GET http://localhost:55488/v1/session \
-  -H 'Cookie: __Host-shinkai=v3pYdZRE…'
+  -H 'Cookie: __Host-shinkai=ij_DIVGz…'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c317-7454-781c-960a-f9e2379e78c7",
-  "account_id": "01a2c317-711d-72fa-9778-77c02536b375",
+  "session_id": "01a2c574-5a58-7bfd-9d37-ce4576f1497f",
+  "account_id": "01a2c574-5717-7bdc-9eb5-b8e04aa93284",
   "device_type": "web",
   "methods": [
     "identifier_password"
   ],
   "aal": 1,
-  "expires_at": "2026-12-29T19:37:03.957454Z",
-  "refresh_until": "2027-01-05T18:37:03.957454Z"
+  "expires_at": "2026-12-30T06:37:46.58568Z",
+  "refresh_until": "2027-01-06T05:37:46.58568Z"
 }
 ```
 
@@ -218,7 +218,7 @@ Meanwhile in the mailbox, from Shinkai to the person:
 
 | To | Subject | Text |
 |---|---|---|
-| ana@example.com | New device logged in to your Tokoku account | Tokoku A device that we have not seen before (a web browser) logged in to your Tokoku account. Time: 2026-12-2 |
+| ana@example.com | New device logged in to your Tokoku account | Tokoku A device that we have not seen before (a web browser) logged in to your Tokoku account. Time: 2026-12-3 |
 
 ### 3. Wrong password, and an unknown email
 
@@ -228,8 +228,9 @@ Both get the same answer, so nobody can find out who has an account.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: zBtcG3ZJ…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"ana@example.com","password":"this is not my password","device":{"type":"mobile","key":"BMWgtfl1…","signed_at":"2026-12-29T18:37:06Z","signature":"qbTaQS86…"}}'
+  -d '{"method":"identifier_password","identifier":"ana@example.com","password":"this is not my password","device":{"type":"mobile","key":"BPNKneBf…","signed_at":"2026-12-30T05:37:49Z"}}'
 ```
 ```http
 HTTP/1.1 401 Unauthorized
@@ -237,7 +238,7 @@ HTTP/1.1 401 Unauthorized
 {
   "errors": [
     {
-      "id": "qno1lITo…",
+      "id": "B5icwPYb…",
       "status": "401",
       "code": "LOGIN-INVALID",
       "title": "Login or password is incorrect"
@@ -250,8 +251,9 @@ HTTP/1.1 401 Unauthorized
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: bZq_uoqZ…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"nobody@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BJqWUx_3…","signed_at":"2026-12-29T18:37:06Z","signature":"5l2E7KWZ…"}}'
+  -d '{"method":"identifier_password","identifier":"nobody@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BG16s3SN…","signed_at":"2026-12-30T05:37:49Z"}}'
 ```
 ```http
 HTTP/1.1 401 Unauthorized
@@ -259,7 +261,7 @@ HTTP/1.1 401 Unauthorized
 {
   "errors": [
     {
-      "id": "5CwUVc9W…",
+      "id": "NsF3mCtC…",
       "status": "401",
       "code": "LOGIN-INVALID",
       "title": "Login or password is incorrect"
@@ -276,14 +278,15 @@ The first call sends the code.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: S0rpqYbL…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"email_otp","identifier":"budi@example.com","device":{"type":"mobile","key":"BDoz4YkG…","signed_at":"2026-12-29T18:37:07Z","signature":"n-X9n7mU…"}}'
+  -d '{"method":"email_otp","identifier":"budi@example.com","device":{"type":"mobile","key":"BI8NrQOp…","signed_at":"2026-12-30T05:37:50Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "6rwatKY4…",
+  "ticket": "g8kZqI6O…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -301,7 +304,7 @@ HTTP/1.1 202 Accepted
 **Step 2. The person opens the mail.**
 
 ```sh
-curl http://127.0.0.1:55426/api/v1/message/4GfthBsftfyP9prK5UN1DS      # the mailbox of budi@example.com
+curl http://127.0.0.1:55426/api/v1/message/1407Kh2Kcge855GcgaFxDu      # the mailbox of budi@example.com
 ```
 ```text
 From: no-reply@tokoku.example
@@ -310,7 +313,7 @@ Subject: Your code to log in to Tokoku
 
 Use this code to log in to Tokoku:
 
-892588
+646784
 
 It works for 10 minutes. Never give this code to anyone, not even to us.
 
@@ -321,9 +324,9 @@ If you didn't ask for it, you can ignore this message.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/challenge \
-  -H 'Device-Signature: G_dv3abq…' \
+  -H 'Device-Signature: upV5vkbx…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"6rwatKY4…","method":"email_otp"}'
+  -d '{"ticket":"g8kZqI6O…","method":"email_otp"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
@@ -340,9 +343,9 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: VVhZiRd_…' \
+  -H 'Device-Signature: KRnRlAoQ…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"6rwatKY4…","method":"email_otp","code":"892589"}'
+  -d '{"ticket":"g8kZqI6O…","method":"email_otp","code":"646785"}'
 ```
 ```http
 HTTP/1.1 401 Unauthorized
@@ -350,7 +353,7 @@ HTTP/1.1 401 Unauthorized
 {
   "errors": [
     {
-      "id": "qD3Z2KBQ…",
+      "id": "79Wqxx22…",
       "status": "401",
       "code": "LOGIN-CODE-INVALID",
       "title": "The code is wrong or no longer valid"
@@ -365,26 +368,26 @@ The login goes on with the same ticket.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: XsMffXrA…' \
+  -H 'Device-Signature: ns0vqRko…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"6rwatKY4…","method":"email_otp","code":"892588"}'
+  -d '{"ticket":"g8kZqI6O…","method":"email_otp","code":"646784"}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c317-886a-74a3-94ac-4be37b097f40",
-  "account_id": "01a2c317-71ac-7f32-9fc5-3295cd6d901b",
+  "session_id": "01a2c574-6e77-7a75-970e-f5a6012e518d",
+  "account_id": "01a2c574-57aa-7eae-8ef5-d209b79066ed",
   "device_type": "mobile",
   "methods": [
     "email_otp"
   ],
   "aal": 1,
-  "expires_at": "2026-12-29T19:37:09.098579Z",
-  "refresh_until": "2027-01-05T18:37:09.098579Z",
-  "refresh_nonce": "vg5lm3LC…",
-  "access_token": "t5gvJ75J…",
-  "refresh_token": "WpanW47Q…"
+  "expires_at": "2026-12-30T06:37:51.735977Z",
+  "refresh_until": "2027-01-06T05:37:51.735977Z",
+  "refresh_nonce": "uJOT3BgT…",
+  "access_token": "4oE0XKXg…",
+  "refresh_token": "p93fs2BZ…"
 }
 ```
 
@@ -396,14 +399,15 @@ The answer is the same as for a real account, but no mail is sent.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: b4eA1oij…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"email_otp","identifier":"nobody@example.com","device":{"type":"mobile","key":"BJqWUx_3…","signed_at":"2026-12-29T18:37:09Z","signature":"v_OF4L3i…"}}'
+  -d '{"method":"email_otp","identifier":"nobody@example.com","device":{"type":"mobile","key":"BG16s3SN…","signed_at":"2026-12-30T05:37:52Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "j5nG2zoX…",
+  "ticket": "IvBfGm-8…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -467,14 +471,15 @@ Here the app asks for the code after the password was right.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: 4R6BH0kJ…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"citra@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BL8LEiT_…","signed_at":"2026-12-29T18:37:12Z","signature":"AGlDpO_f…"}}'
+  -d '{"method":"identifier_password","identifier":"citra@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BGPH9hOC…","signed_at":"2026-12-30T05:37:55Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "nWJ5ohBd…",
+  "ticket": "_B2nT8v0…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -491,9 +496,9 @@ No `sent` in the answer: no code is on its way yet.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/challenge \
-  -H 'Device-Signature: 2JnNqm36…' \
+  -H 'Device-Signature: QrJvtErQ…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"nWJ5ohBd…","method":"email_otp"}'
+  -d '{"ticket":"_B2nT8v0…","method":"email_otp"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
@@ -507,7 +512,7 @@ HTTP/1.1 202 Accepted
 **Step 3. The person opens the mail.**
 
 ```sh
-curl http://127.0.0.1:55426/api/v1/message/0xnCTW1ldcR547BREV5Q4b      # the mailbox of citra@example.com
+curl http://127.0.0.1:55426/api/v1/message/66UeNsTSlVxdIflpJcXT7y      # the mailbox of citra@example.com
 ```
 ```text
 From: no-reply@tokoku.example
@@ -516,7 +521,7 @@ Subject: Your code to log in to Tokoku
 
 Use this code to log in to Tokoku:
 
-829805
+176617
 
 It works for 10 minutes. Never give this code to anyone, not even to us.
 
@@ -527,27 +532,27 @@ If you didn't ask for it, you can ignore this message.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: YW4Pa0Mr…' \
+  -H 'Device-Signature: 7nLnKwye…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"nWJ5ohBd…","method":"email_otp","code":"829805"}'
+  -d '{"ticket":"_B2nT8v0…","method":"email_otp","code":"176617"}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c317-998f-707b-bf82-92c30a950a20",
-  "account_id": "01a2c317-9505-7593-b8de-49b933e21511",
+  "session_id": "01a2c574-7fa2-7b31-b55b-38398784043f",
+  "account_id": "01a2c574-7b16-7b15-bb38-03ef1c0ccceb",
   "device_type": "mobile",
   "methods": [
     "identifier_password",
     "email_otp"
   ],
   "aal": 1,
-  "expires_at": "2026-12-29T19:37:13.487918Z",
-  "refresh_until": "2027-01-05T18:37:13.487918Z",
-  "refresh_nonce": "s9usYQ-y…",
-  "access_token": "wYefacUn…",
-  "refresh_token": "GVgRB1c8…"
+  "expires_at": "2026-12-30T06:37:56.131654Z",
+  "refresh_until": "2027-01-06T05:37:56.131654Z",
+  "refresh_nonce": "rpsEoDYa…",
+  "access_token": "T80mxLrZ…",
+  "refresh_token": "qYSXJWI5…"
 }
 ```
 
@@ -601,14 +606,15 @@ Dewi has no PIN yet. Before she may choose one, she proves that the mailbox is h
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: c-Cbfj7-…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"dewi@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BEfefbM5…","signed_at":"2026-12-29T18:37:14Z","signature":"7ciIxgjm…"}}'
+  -d '{"method":"identifier_password","identifier":"dewi@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BGm42y0k…","signed_at":"2026-12-30T05:37:56Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "k2Eb8nLw…",
+  "ticket": "aBpEHeJ1…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -623,9 +629,9 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/challenge \
-  -H 'Device-Signature: en4FZL1N…' \
+  -H 'Device-Signature: sX-9xfx3…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"k2Eb8nLw…","method":"email_otp"}'
+  -d '{"ticket":"aBpEHeJ1…","method":"email_otp"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
@@ -639,7 +645,7 @@ HTTP/1.1 202 Accepted
 **Step 3. The person opens the mail.**
 
 ```sh
-curl http://127.0.0.1:55426/api/v1/message/209CpZKCSntepoW5m3DxGJ      # the mailbox of dewi@example.com
+curl http://127.0.0.1:55426/api/v1/message/6wkanKycX9gcjitIIWmlJ7      # the mailbox of dewi@example.com
 ```
 ```text
 From: no-reply@tokoku.example
@@ -648,7 +654,7 @@ Subject: Your code to confirm it's you at Tokoku
 
 Use this code to confirm that it's you, before your Tokoku login is changed:
 
-624092
+567635
 
 It works for 10 minutes. Never give this code to anyone, not even to us.
 
@@ -659,15 +665,15 @@ If you didn't ask for it, you can ignore this message.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: 08tvZA-U…' \
+  -H 'Device-Signature: GPsCXUFB…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"k2Eb8nLw…","method":"email_otp","code":"624092"}'
+  -d '{"ticket":"aBpEHeJ1…","method":"email_otp","code":"567635"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "b6q00HHN…",
+  "ticket": "ytH79t9c…",
   "expires_in": 900,
   "next": {
     "action": "setup",
@@ -684,9 +690,9 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: geFHk2uE…' \
+  -H 'Device-Signature: GX7H7Sg7…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"b6q00HHN…","method":"pin","pin":"123456"}'
+  -d '{"ticket":"ytH79t9c…","method":"pin","pin":"123456"}'
 ```
 ```http
 HTTP/1.1 400 Bad Request
@@ -694,7 +700,7 @@ HTTP/1.1 400 Bad Request
 {
   "errors": [
     {
-      "id": "uVa6rO_T…",
+      "id": "r0dA1Y_9…",
       "status": "400",
       "code": "PIN-VALIDATION",
       "title": "This PIN can't be used",
@@ -710,16 +716,16 @@ HTTP/1.1 400 Bad Request
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: riM5f62I…' \
+  -H 'Device-Signature: vOWYFj7J…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"b6q00HHN…","method":"pin","pin":"493027"}'
+  -d '{"ticket":"ytH79t9c…","method":"pin","pin":"493027"}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c317-a522-7d6f-9d03-c6156e1cd503",
-  "account_id": "01a2c317-9c4b-7a23-8f16-90858d9aa3c4",
+  "session_id": "01a2c574-8b3a-75ff-ba57-9094bc5b083f",
+  "account_id": "01a2c574-8260-74c4-8c7b-d62906385c30",
   "device_type": "mobile",
   "methods": [
     "identifier_password",
@@ -727,11 +733,11 @@ HTTP/1.1 200 OK
     "pin"
   ],
   "aal": 1,
-  "expires_at": "2026-12-29T19:37:16.45185Z",
-  "refresh_until": "2027-01-05T18:37:16.45185Z",
-  "refresh_nonce": "Pjy9vuo8…",
-  "access_token": "Ypqnygj7…",
-  "refresh_token": "LfcwipLy…"
+  "expires_at": "2026-12-30T06:37:59.099377Z",
+  "refresh_until": "2027-01-06T05:37:59.099377Z",
+  "refresh_nonce": "FWUYnugw…",
+  "access_token": "tgJtC_4Q…",
+  "refresh_token": "7JSmuAMB…"
 }
 ```
 
@@ -739,7 +745,7 @@ Meanwhile in the mailbox, from Shinkai to the person:
 
 | To | Subject | Text |
 |---|---|---|
-| dewi@example.com | A PIN was set for your Tokoku account | Tokoku A PIN was set for your Tokoku account. Time: 2026-12-29 18:37 UTC If this was you, there is nothing to  |
+| dewi@example.com | A PIN was set for your Tokoku account | Tokoku A PIN was set for your Tokoku account. Time: 2026-12-30 05:37 UTC If this was you, there is nothing to  |
 
 ### 8. Later logins: password and PIN
 
@@ -749,14 +755,15 @@ Now the PIN exists.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: CiiABm7y…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"dewi@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BEfefbM5…","signed_at":"2026-12-29T18:37:18Z","signature":"98j2rCp-…"}}'
+  -d '{"method":"identifier_password","identifier":"dewi@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BGm42y0k…","signed_at":"2026-12-30T05:38:01Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "52ldppkj…",
+  "ticket": "AnZ_elKb…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -771,9 +778,9 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: oeF0_h5A…' \
+  -H 'Device-Signature: BCsF7-m8…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"52ldppkj…","method":"pin","pin":"111119"}'
+  -d '{"ticket":"AnZ_elKb…","method":"pin","pin":"111119"}'
 ```
 ```http
 HTTP/1.1 401 Unauthorized
@@ -781,7 +788,7 @@ HTTP/1.1 401 Unauthorized
 {
   "errors": [
     {
-      "id": "uVlB5oYv…",
+      "id": "gpA7Kym0…",
       "status": "401",
       "code": "PIN-INVALID",
       "title": "The PIN is wrong"
@@ -794,9 +801,9 @@ HTTP/1.1 401 Unauthorized
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: gPrqfklf…' \
+  -H 'Device-Signature: SYViFajb…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"52ldppkj…","method":"pin","pin":"493027"}'
+  -d '{"ticket":"AnZ_elKb…","method":"pin","pin":"493027"}'
 ```
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -805,7 +812,7 @@ Retry-After: 1
 {
   "errors": [
     {
-      "id": "X7SAO10m…",
+      "id": "jAu8abxB…",
       "status": "429",
       "code": "PIN-RATE-LIMITED",
       "title": "Please wait before trying the PIN again",
@@ -823,27 +830,27 @@ After a wrong PIN there is a short wait. `Retry-After` says how long.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: R50FMxaq…' \
+  -H 'Device-Signature: y9-MjDoB…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"52ldppkj…","method":"pin","pin":"493027"}'
+  -d '{"ticket":"AnZ_elKb…","method":"pin","pin":"493027"}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c317-b915-7e13-b6f9-deeab1f5dbb2",
-  "account_id": "01a2c317-9c4b-7a23-8f16-90858d9aa3c4",
+  "session_id": "01a2c574-9f32-72e2-859c-fd9d86fc119e",
+  "account_id": "01a2c574-8260-74c4-8c7b-d62906385c30",
   "device_type": "mobile",
   "methods": [
     "identifier_password",
     "pin"
   ],
   "aal": 1,
-  "expires_at": "2026-12-29T19:37:21.558951Z",
-  "refresh_until": "2027-01-05T18:37:21.558951Z",
-  "refresh_nonce": "-eurUrM8…",
-  "access_token": "Z85O80kB…",
-  "refresh_token": "Pgwv4wri…"
+  "expires_at": "2026-12-30T06:38:04.211196Z",
+  "refresh_until": "2027-01-06T05:38:04.211196Z",
+  "refresh_nonce": "Jewucv8H…",
+  "access_token": "tzgmGeNv…",
+  "refresh_token": "cLu__ufL…"
 }
 ```
 
@@ -855,14 +862,15 @@ Every call that does not fit the state of the login is refused, and the state st
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: RT6M6MUW…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"dewi@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BEfefbM5…","signed_at":"2026-12-29T18:37:22Z","signature":"DhIzv_F9…"}}'
+  -d '{"method":"identifier_password","identifier":"dewi@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BGm42y0k…","signed_at":"2026-12-30T05:38:04Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "CFS52kSd…",
+  "ticket": "oeU5UH-X…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -877,7 +885,7 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X GET http://localhost:55488/v1/session \
-  -H 'Authorization: Bearer CFS52kSd…'
+  -H 'Authorization: Bearer oeU5UH-X…'
 ```
 ```http
 HTTP/1.1 401 Unauthorized
@@ -885,7 +893,7 @@ HTTP/1.1 401 Unauthorized
 {
   "errors": [
     {
-      "id": "Uny6ZWKQ…",
+      "id": "A_cRJUbW…",
       "status": "401",
       "code": "SESSION-INVALID",
       "title": "Not signed in"
@@ -898,9 +906,9 @@ HTTP/1.1 401 Unauthorized
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: fHOR8f8N…' \
+  -H 'Device-Signature: 4nyodDSE…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"CFS52kSd…","method":"mfa_authenticator","code":"123456"}'
+  -d '{"ticket":"oeU5UH-X…","method":"mfa_authenticator","code":"123456"}'
 ```
 ```http
 HTTP/1.1 400 Bad Request
@@ -908,7 +916,7 @@ HTTP/1.1 400 Bad Request
 {
   "errors": [
     {
-      "id": "AYZEMA4D…",
+      "id": "zAkwc_go…",
       "status": "400",
       "code": "LOGIN-VALIDATION",
       "title": "Invalid input",
@@ -924,9 +932,9 @@ HTTP/1.1 400 Bad Request
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/setup \
-  -H 'Device-Signature: 923umWJi…' \
+  -H 'Device-Signature: -isr88CR…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"CFS52kSd…","method":"pin"}'
+  -d '{"ticket":"oeU5UH-X…","method":"pin"}'
 ```
 ```http
 HTTP/1.1 400 Bad Request
@@ -934,7 +942,7 @@ HTTP/1.1 400 Bad Request
 {
   "errors": [
     {
-      "id": "m3oABdQY…",
+      "id": "UFBMExZk…",
       "status": "400",
       "code": "LOGIN-VALIDATION",
       "title": "Invalid input",
@@ -950,9 +958,9 @@ HTTP/1.1 400 Bad Request
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/challenge \
-  -H 'Device-Signature: aaSunAui…' \
+  -H 'Device-Signature: Xjt9Qt7_…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"CFS52kSd…","method":"email_otp"}'
+  -d '{"ticket":"oeU5UH-X…","method":"email_otp"}'
 ```
 ```http
 HTTP/1.1 400 Bad Request
@@ -960,7 +968,7 @@ HTTP/1.1 400 Bad Request
 {
   "errors": [
     {
-      "id": "KKQwamxS…",
+      "id": "US-N21lm…",
       "status": "400",
       "code": "LOGIN-VALIDATION",
       "title": "Invalid input",
@@ -976,9 +984,9 @@ HTTP/1.1 400 Bad Request
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: 8zFvwNxt…' \
+  -H 'Device-Signature: ahZWKO4u…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"CFS52kSd…","method":"pin","pin":"493027"}'
+  -d '{"ticket":"oeU5UH-X…","method":"pin","pin":"493027"}'
 ```
 ```http
 HTTP/1.1 401 Unauthorized
@@ -986,7 +994,7 @@ HTTP/1.1 401 Unauthorized
 {
   "errors": [
     {
-      "id": "D6m0DmrW…",
+      "id": "dIdrfgw_…",
       "status": "401",
       "code": "LOGIN-EXPIRED",
       "title": "This login has expired, please start again"
@@ -999,9 +1007,9 @@ HTTP/1.1 401 Unauthorized
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: lP8V_uqB…' \
+  -H 'Device-Signature: 33AuoEMD…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"52ldppkj…","method":"pin","pin":"493027"}'
+  -d '{"ticket":"AnZ_elKb…","method":"pin","pin":"493027"}'
 ```
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1009,7 +1017,7 @@ HTTP/1.1 401 Unauthorized
 {
   "errors": [
     {
-      "id": "snNLgp-Y…",
+      "id": "88hbvpET…",
       "status": "401",
       "code": "LOGIN-EXPIRED",
       "title": "This login has expired, please start again"
@@ -1022,27 +1030,27 @@ HTTP/1.1 401 Unauthorized
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: PjlOgUoH…' \
+  -H 'Device-Signature: VbmclLB4…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"CFS52kSd…","method":"pin","pin":"493027"}'
+  -d '{"ticket":"oeU5UH-X…","method":"pin","pin":"493027"}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c317-c747-7cdf-a0e2-624523393a48",
-  "account_id": "01a2c317-9c4b-7a23-8f16-90858d9aa3c4",
+  "session_id": "01a2c574-ad62-742d-a40e-38ec02d82c7e",
+  "account_id": "01a2c574-8260-74c4-8c7b-d62906385c30",
   "device_type": "mobile",
   "methods": [
     "identifier_password",
     "pin"
   ],
   "aal": 1,
-  "expires_at": "2026-12-29T19:37:25.192142Z",
-  "refresh_until": "2027-01-05T18:37:25.192142Z",
-  "refresh_nonce": "_mU69NUs…",
-  "access_token": "IEi6zrG5…",
-  "refresh_token": "asXR5Ktf…"
+  "expires_at": "2026-12-30T06:38:07.842578Z",
+  "refresh_until": "2027-01-06T05:38:07.842578Z",
+  "refresh_nonce": "Mc717W8V…",
+  "access_token": "0R5k8GmA…",
+  "refresh_token": "a12VZPnM…"
 }
 ```
 
@@ -1102,14 +1110,15 @@ Eko has no authenticator yet, and the config wants one for everybody.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: mJQewuW7…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"eko@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BH7fcQbu…","signed_at":"2026-12-29T18:37:25Z","signature":"rfn7Ic7S…"}}'
+  -d '{"method":"identifier_password","identifier":"eko@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BGPBdqL9…","signed_at":"2026-12-30T05:38:08Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "ArxHS7X7…",
+  "ticket": "vEIjUxz3…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -1124,9 +1133,9 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/challenge \
-  -H 'Device-Signature: -wM3N4xv…' \
+  -H 'Device-Signature: -IMWM74_…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"ArxHS7X7…","method":"email_otp"}'
+  -d '{"ticket":"vEIjUxz3…","method":"email_otp"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
@@ -1140,7 +1149,7 @@ HTTP/1.1 202 Accepted
 **Step 3. The person opens the mail.**
 
 ```sh
-curl http://127.0.0.1:55426/api/v1/message/7YITiFSIHXGxZ2bsAcqukk      # the mailbox of eko@example.com
+curl http://127.0.0.1:55426/api/v1/message/19zPbaYldF0efXD3E07NXA      # the mailbox of eko@example.com
 ```
 ```text
 From: no-reply@tokoku.example
@@ -1149,7 +1158,7 @@ Subject: Your code to confirm it's you at Tokoku
 
 Use this code to confirm that it's you, before your Tokoku login is changed:
 
-163301
+263677
 
 It works for 10 minutes. Never give this code to anyone, not even to us.
 
@@ -1160,15 +1169,15 @@ If you didn't ask for it, you can ignore this message.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: rx1134iV…' \
+  -H 'Device-Signature: CkqnrT_A…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"ArxHS7X7…","method":"email_otp","code":"163301"}'
+  -d '{"ticket":"vEIjUxz3…","method":"email_otp","code":"263677"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "l81e2nIx…",
+  "ticket": "fWet49Az…",
   "expires_in": 900,
   "next": {
     "action": "setup",
@@ -1183,16 +1192,16 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/setup \
-  -H 'Device-Signature: mWk0e8SI…' \
+  -H 'Device-Signature: lkNxKJy_…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"l81e2nIx…","method":"mfa_authenticator"}'
+  -d '{"ticket":"fWet49Az…","method":"mfa_authenticator"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "secret": "S2UOFUGO…",
-  "otpauth_url": "otpauth://totp/Tokoku?secret=S2UOFUGO…&issuer=Tokoku&algorithm=SHA1&digits=6&period=30"
+  "secret": "PFI3BI3K…",
+  "otpauth_url": "otpauth://totp/Tokoku?secret=PFI3BI3K…&issuer=Tokoku&algorithm=SHA1&digits=6&period=30"
 }
 ```
 
@@ -1201,32 +1210,32 @@ The page shows `otpauth_url` as a QR code.
 **Step 6. The person scans the QR code. Here: the secret goes into Vaultwarden.**
 
 ```sh
-bw get template item | jq '.name = "Tokoku (eko)" | .login.totp = "otpauth://totp/Tokoku?secret=S2UOFUGO…&issuer=Tokoku&algorithm=SHA1&digits=6&period=30"' | bw encode | bw create item
+bw get template item | jq '.name = "Tokoku (eko)" | .login.totp = "otpauth://totp/Tokoku?secret=PFI3BI3K…&issuer=Tokoku&algorithm=SHA1&digits=6&period=30"' | bw encode | bw create item
 ```
 
 **Step 7. The authenticator shows a code.**
 
 ```sh
-bw get totp 3b464105-3325-4211-88e6-0a312008649a
+bw get totp fcc7baba-b359-4af6-bbc3-7f4feb04736d
 ```
 ```text
-651052
+279563
 ```
 
 **Step 8. Send the code.**
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: qGR3LFnn…' \
+  -H 'Device-Signature: bPxF6w3H…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"l81e2nIx…","method":"mfa_authenticator","code":"651052"}'
+  -d '{"ticket":"fWet49Az…","method":"mfa_authenticator","code":"279563"}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c317-d51e-71e8-a34a-345759a41de5",
-  "account_id": "01a2c317-c9ca-7c20-857b-1d9bc32d21e6",
+  "session_id": "01a2c574-bba6-76d3-ae05-4eb0e35f50da",
+  "account_id": "01a2c574-afe1-757f-94b1-95e150f3b37f",
   "device_type": "mobile",
   "methods": [
     "identifier_password",
@@ -1234,22 +1243,22 @@ HTTP/1.1 200 OK
     "mfa_authenticator"
   ],
   "aal": 2,
-  "expires_at": "2026-12-29T19:37:28.735181Z",
-  "refresh_until": "2027-01-05T18:37:28.735181Z",
-  "refresh_nonce": "6QAxFwpt…",
-  "access_token": "3zxm9MbW…",
-  "refresh_token": "JjYeLyN9…",
+  "expires_at": "2026-12-30T06:38:11.495464Z",
+  "refresh_until": "2027-01-06T05:38:11.495464Z",
+  "refresh_nonce": "BQ3oC9HS…",
+  "access_token": "wk6yTRHa…",
+  "refresh_token": "4kk2YL5D…",
   "recovery_codes": [
-    "MTAVR-BFVLA-CEX4A-D4ISC-HMIMEU",
-    "WNN4P-N277E-HBDUA-OIIQ5-4QTU6Q",
-    "BB7VX-IHS5K-BAS7R-YNUHJ-KKSG4U",
-    "VHR4X-N7I7S-CUG5V-ZASB6-XU334Y",
-    "Q5TZN-LH25E-DOLYW-SOVRT-WALAL4",
-    "57UXJ-52AZN-RTWEP-27VPD-ZCHG6Q",
-    "43TTH-NCXY2-HZTMT-QFHWZ-VOVZCE",
-    "LWPG6-3MLE4-QHJKP-3G3ZC-XFWEQE",
-    "NXKRO-D5YHI-2IWOP-24YWM-P6SFUY",
-    "WY5WA-FYB47-SRZRH-SEOBR-UYJNUY"
+    "WTZRF-B2XJ2-WJTOJ-QGDKR-N4STRA",
+    "2CB63-S32RI-IZUGZ-TMVFO-LWD7LA",
+    "TEPYB-EEXZD-XGONE-DCHGA-DJX5Z4",
+    "XXDZ3-H4RN6-7NYT5-JA24S-E7YYQA",
+    "466B7-UGBON-IRE33-NMBSH-JZW7AI",
+    "ASXOT-55NV5-YYSTN-ASTXL-L6IWDU",
+    "YPIM6-L3ULQ-JD6FT-53GBV-7TO2M4",
+    "U44N6-D3V5W-A4UQJ-EBLQR-SUF5H4",
+    "JVGAC-AOJHO-5RQ4U-2GY4K-2N3YBQ",
+    "2I6HU-WWVZM-G5V33-E2U47-LMP3D4"
   ]
 }
 ```
@@ -1260,7 +1269,7 @@ Meanwhile in the mailbox, from Shinkai to the person:
 
 | To | Subject | Text |
 |---|---|---|
-| eko@example.com | A second step was added to your Tokoku account | Tokoku A second step to log in was added to your Tokoku account: an authenticator app. Time: 2026-12-29 18:37  |
+| eko@example.com | A second step was added to your Tokoku account | Tokoku A second step to log in was added to your Tokoku account: an authenticator app. Time: 2026-12-30 05:38  |
 
 ### 11. Later logins: password and authenticator code
 
@@ -1270,14 +1279,15 @@ A code works once, so the script waits for the next one.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: PvGmR1mL…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"eko@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BH7fcQbu…","signed_at":"2026-12-29T18:37:31Z","signature":"LgS7zWr7…"}}'
+  -d '{"method":"identifier_password","identifier":"eko@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BGPBdqL9…","signed_at":"2026-12-30T05:38:14Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "tvy4V6uW…",
+  "ticket": "Krck853M…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -1292,37 +1302,37 @@ HTTP/1.1 202 Accepted
 **Step 2. The authenticator shows a code.**
 
 ```sh
-bw get totp 3b464105-3325-4211-88e6-0a312008649a
+bw get totp fcc7baba-b359-4af6-bbc3-7f4feb04736d
 ```
 ```text
-350579
+302092
 ```
 
 **Step 3. Send the code.**
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: rzt2mrLl…' \
+  -H 'Device-Signature: b_ylYSvk…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"tvy4V6uW…","method":"mfa_authenticator","code":"350579"}'
+  -d '{"ticket":"Krck853M…","method":"mfa_authenticator","code":"302092"}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c318-5777-74b9-ab6a-d2adbd8fe2e2",
-  "account_id": "01a2c317-c9ca-7c20-857b-1d9bc32d21e6",
+  "session_id": "01a2c575-0b42-70f6-b764-4e8a8656e002",
+  "account_id": "01a2c574-afe1-757f-94b1-95e150f3b37f",
   "device_type": "mobile",
   "methods": [
     "identifier_password",
     "mfa_authenticator"
   ],
   "aal": 2,
-  "expires_at": "2026-12-29T19:38:02.104268Z",
-  "refresh_until": "2027-01-05T18:38:02.104268Z",
-  "refresh_nonce": "nQUE1GoA…",
-  "access_token": "hM0T4blL…",
-  "refresh_token": "OY_nXshw…"
+  "expires_at": "2026-12-30T06:38:31.874982Z",
+  "refresh_until": "2027-01-06T05:38:31.874982Z",
+  "refresh_nonce": "Q40VD_8f…",
+  "access_token": "CZu4Bo-8…",
+  "refresh_token": "d_sczdO6…"
 }
 ```
 
@@ -1332,14 +1342,15 @@ HTTP/1.1 200 OK
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: YkEjqvij…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"eko@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BH7fcQbu…","signed_at":"2026-12-29T18:38:02Z","signature":"KWfiPEwe…"}}'
+  -d '{"method":"identifier_password","identifier":"eko@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BGPBdqL9…","signed_at":"2026-12-30T05:38:32Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "cy-sVmiB…",
+  "ticket": "IqyZC-Lr…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -1352,9 +1363,9 @@ HTTP/1.1 202 Accepted
 ```
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: vmy8ZBdj…' \
+  -H 'Device-Signature: AGnho40Q…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"cy-sVmiB…","method":"mfa_authenticator","code":"350579"}'
+  -d '{"ticket":"IqyZC-Lr…","method":"mfa_authenticator","code":"302092"}'
 ```
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1362,7 +1373,7 @@ HTTP/1.1 401 Unauthorized
 {
   "errors": [
     {
-      "id": "vNOSHPl9…",
+      "id": "DvVYD0Sz…",
       "status": "401",
       "code": "MFA-INVALID",
       "title": "The second step was not correct"
@@ -1379,14 +1390,15 @@ One of the codes from the first login replaces the authenticator.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: k-WKFnZx…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"eko@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BH7fcQbu…","signed_at":"2026-12-29T18:38:03Z","signature":"qSkjnHq_…"}}'
+  -d '{"method":"identifier_password","identifier":"eko@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BGPBdqL9…","signed_at":"2026-12-30T05:38:33Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "okiV6ghz…",
+  "ticket": "f-Aa0MwU…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -1402,27 +1414,27 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: 3GY84tga…' \
+  -H 'Device-Signature: ZZrfVJNo…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"okiV6ghz…","method":"recovery_code","code":"MTAVR-BFVLA-CEX4A-D4ISC-HMIMEU"}'
+  -d '{"ticket":"f-Aa0MwU…","method":"recovery_code","code":"WTZRF-B2XJ2-WJTOJ-QGDKR-N4STRA"}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c318-5f8d-7ba5-9c86-bce8d6cb979a",
-  "account_id": "01a2c317-c9ca-7c20-857b-1d9bc32d21e6",
+  "session_id": "01a2c575-135d-7f31-ac13-115e7f9f5767",
+  "account_id": "01a2c574-afe1-757f-94b1-95e150f3b37f",
   "device_type": "mobile",
   "methods": [
     "identifier_password",
     "recovery_code"
   ],
   "aal": 2,
-  "expires_at": "2026-12-29T19:38:04.174048Z",
-  "refresh_until": "2027-01-05T18:38:04.174048Z",
-  "refresh_nonce": "5ygKvQg2…",
-  "access_token": "aKFmc4Xg…",
-  "refresh_token": "Cub2jHqS…"
+  "expires_at": "2026-12-30T06:38:33.950274Z",
+  "refresh_until": "2027-01-06T05:38:33.950274Z",
+  "refresh_nonce": "M5xZJ7AE…",
+  "access_token": "l9GOL5tD…",
+  "refresh_token": "zFfQigLt…"
 }
 ```
 
@@ -1436,14 +1448,15 @@ Meanwhile in the mailbox, from Shinkai to the person:
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: CYNhuFDZ…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"eko@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BH7fcQbu…","signed_at":"2026-12-29T18:38:06Z","signature":"deejTKdp…"}}'
+  -d '{"method":"identifier_password","identifier":"eko@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BGPBdqL9…","signed_at":"2026-12-30T05:38:36Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "8gIX12-x…",
+  "ticket": "60xBsxJJ…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -1456,9 +1469,9 @@ HTTP/1.1 202 Accepted
 ```
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: pbYims0t…' \
+  -H 'Device-Signature: A9jOF5V6…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"8gIX12-x…","method":"recovery_code","code":"MTAVR-BFVLA-CEX4A-D4ISC-HMIMEU"}'
+  -d '{"ticket":"60xBsxJJ…","method":"recovery_code","code":"WTZRF-B2XJ2-WJTOJ-QGDKR-N4STRA"}'
 ```
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1466,7 +1479,7 @@ HTTP/1.1 401 Unauthorized
 {
   "errors": [
     {
-      "id": "AF8PVSl4…",
+      "id": "oA1kOM4O…",
       "status": "401",
       "code": "MFA-INVALID",
       "title": "The second step was not correct"
@@ -1533,14 +1546,15 @@ Fitri has neither a PIN nor an authenticator.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: TJ0aZirh…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"fitri@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BExrjDz8…","signed_at":"2026-12-29T18:38:08Z","signature":"q9N9rvoI…"}}'
+  -d '{"method":"identifier_password","identifier":"fitri@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BJGl2_Wt…","signed_at":"2026-12-30T05:38:37Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "mv1HXm4g…",
+  "ticket": "IUatp7dZ…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -1555,9 +1569,9 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/challenge \
-  -H 'Device-Signature: oPiLQZ-U…' \
+  -H 'Device-Signature: lkIUxhLb…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"mv1HXm4g…","method":"email_otp"}'
+  -d '{"ticket":"IUatp7dZ…","method":"email_otp"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
@@ -1571,7 +1585,7 @@ HTTP/1.1 202 Accepted
 **Step 3. The person opens the mail.**
 
 ```sh
-curl http://127.0.0.1:55426/api/v1/message/4VW7bwjWp28jSzQ3xJiM5w      # the mailbox of fitri@example.com
+curl http://127.0.0.1:55426/api/v1/message/1b4zGfpUosuv2dlrjNOmDL      # the mailbox of fitri@example.com
 ```
 ```text
 From: no-reply@tokoku.example
@@ -1580,7 +1594,7 @@ Subject: Your code to confirm it's you at Tokoku
 
 Use this code to confirm that it's you, before your Tokoku login is changed:
 
-982827
+771514
 
 It works for 10 minutes. Never give this code to anyone, not even to us.
 
@@ -1591,15 +1605,15 @@ If you didn't ask for it, you can ignore this message.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: -6VzWJGT…' \
+  -H 'Device-Signature: 0ylV708A…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"mv1HXm4g…","method":"email_otp","code":"982827"}'
+  -d '{"ticket":"IUatp7dZ…","method":"email_otp","code":"771514"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "pFX9cpfw…",
+  "ticket": "PgAYwPXt…",
   "expires_in": 900,
   "next": {
     "action": "setup",
@@ -1614,15 +1628,15 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: xpx8NiEQ…' \
+  -H 'Device-Signature: G5xlsGoP…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"pFX9cpfw…","method":"pin","pin":"580316"}'
+  -d '{"ticket":"PgAYwPXt…","method":"pin","pin":"580316"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "jSgyB0gI…",
+  "ticket": "lgOiA0t2…",
   "expires_in": 900,
   "next": {
     "action": "setup",
@@ -1637,48 +1651,48 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/setup \
-  -H 'Device-Signature: 4HBqSoTS…' \
+  -H 'Device-Signature: N77yzW5k…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"jSgyB0gI…","method":"mfa_authenticator"}'
+  -d '{"ticket":"lgOiA0t2…","method":"mfa_authenticator"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "secret": "3CYNYSZS…",
-  "otpauth_url": "otpauth://totp/Tokoku?secret=3CYNYSZS…&issuer=Tokoku&algorithm=SHA1&digits=6&period=30"
+  "secret": "NT3D7WTT…",
+  "otpauth_url": "otpauth://totp/Tokoku?secret=NT3D7WTT…&issuer=Tokoku&algorithm=SHA1&digits=6&period=30"
 }
 ```
 
 **Step 7. The secret goes into Vaultwarden.**
 
 ```sh
-bw get template item | jq '.name = "Tokoku (fitri)" | .login.totp = "otpauth://totp/Tokoku?secret=3CYNYSZS…&issuer=Tokoku&algorithm=SHA1&digits=6&period=30"' | bw encode | bw create item
+bw get template item | jq '.name = "Tokoku (fitri)" | .login.totp = "otpauth://totp/Tokoku?secret=NT3D7WTT…&issuer=Tokoku&algorithm=SHA1&digits=6&period=30"' | bw encode | bw create item
 ```
 
 **Step 8. The authenticator shows a code.**
 
 ```sh
-bw get totp 5b6642fd-8056-44e2-b2d3-1361489edbad
+bw get totp 820f25cc-b8fb-43b4-ba7c-29e07c024302
 ```
 ```text
-460321
+058387
 ```
 
 **Step 9. Send the code.**
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: Wv50I2Ar…' \
+  -H 'Device-Signature: S8pKAwBy…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"jSgyB0gI…","method":"mfa_authenticator","code":"460321"}'
+  -d '{"ticket":"lgOiA0t2…","method":"mfa_authenticator","code":"058387"}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c318-7ba3-7a4d-8a48-f1e2dad556c7",
-  "account_id": "01a2c318-6e4e-7d81-89df-222d65231cd1",
+  "session_id": "01a2c575-2ff6-7827-947b-e3b1259732fb",
+  "account_id": "01a2c575-2225-7b69-96b3-4a96f26dcf1c",
   "device_type": "mobile",
   "methods": [
     "identifier_password",
@@ -1687,22 +1701,22 @@ HTTP/1.1 200 OK
     "mfa_authenticator"
   ],
   "aal": 2,
-  "expires_at": "2026-12-29T19:38:11.364575Z",
-  "refresh_until": "2027-01-05T18:38:11.364575Z",
-  "refresh_nonce": "2s6e4sxQ…",
-  "access_token": "2R_yu_Sq…",
-  "refresh_token": "QrIL8zuV…",
+  "expires_at": "2026-12-30T06:38:41.271474Z",
+  "refresh_until": "2027-01-06T05:38:41.271474Z",
+  "refresh_nonce": "ZUL6Akps…",
+  "access_token": "PJE6JP5v…",
+  "refresh_token": "RPC--_Ge…",
   "recovery_codes": [
-    "P4UNT-MRBA3-DDSF6-E4D5Z-WWXINQ",
-    "VKW3P-L5Z46-ORWCT-BMWVE-SG5XRI",
-    "N34QQ-L4CC3-IX74E-53KDX-W3C35Q",
-    "VMVNA-GIAIP-UBTY6-IAEE5-QBIJO4",
-    "FBCQ3-RJZ7L-NKZMT-I3AUI-J7FWFI",
-    "4NBKX-JR7ZV-AUQXT-FZGZC-EVNLTA",
-    "W4MNR-O7N3R-2DGEW-XCWZ2-6PWQFA",
-    "EROXW-ZGUZK-H2NX3-NNWG3-7DEGPA",
-    "DUPHY-WFFMV-QTKWR-WQ2XY-KRG4HQ",
-    "TLU6O-37UBH-34QAJ-TGKLO-QSPYVU"
+    "GKSFO-YJKPR-4GY5A-HCS2Y-4CDDKE",
+    "DW4PI-PY5BG-H4ZQ3-H6DDD-5JS5YY",
+    "B6OES-QOYT2-QYFLA-XXYHS-BUJUPU",
+    "YK3YL-OYTSB-R7GND-UBVUZ-OPHIXE",
+    "OVESL-2JJOB-CVJLB-LXTRG-LIWDSY",
+    "W27PA-VVUSN-CO4HA-MCCHT-WZQBOY",
+    "GUGKO-SLDUJ-YQNXF-NSJJY-VRMZ7U",
+    "72B7X-XWIR2-LHHVK-IV34B-ACJNPM",
+    "WIHXQ-6AUK4-ZFOWZ-3OKWW-QBMBMY",
+    "WVM4S-3BEOT-3XHH7-GLVP3-PMNZ3I"
   ]
 }
 ```
@@ -1711,8 +1725,8 @@ Meanwhile in the mailbox, from Shinkai to the person:
 
 | To | Subject | Text |
 |---|---|---|
-| fitri@example.com | A PIN was set for your Tokoku account | Tokoku A PIN was set for your Tokoku account. Time: 2026-12-29 18:38 UTC If this was you, there is nothing to  |
-| fitri@example.com | A second step was added to your Tokoku account | Tokoku A second step to log in was added to your Tokoku account: an authenticator app. Time: 2026-12-29 18:38  |
+| fitri@example.com | A PIN was set for your Tokoku account | Tokoku A PIN was set for your Tokoku account. Time: 2026-12-30 05:38 UTC If this was you, there is nothing to  |
+| fitri@example.com | A second step was added to your Tokoku account | Tokoku A second step to log in was added to your Tokoku account: an authenticator app. Time: 2026-12-30 05:38  |
 
 ### 14. The longest later login
 
@@ -1722,14 +1736,15 @@ Password, PIN, authenticator: three calls.
 
 ```sh
 curl -X POST http://localhost:55488/v1/login \
+  -H 'Device-Signature: 558EsuFB…' \
   -H 'Content-Type: application/json' \
-  -d '{"method":"identifier_password","identifier":"fitri@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BExrjDz8…","signed_at":"2026-12-29T18:38:13Z","signature":"aRuMXJ9C…"}}'
+  -d '{"method":"identifier_password","identifier":"fitri@example.com","password":"kopi hitam tanpa gula","device":{"type":"mobile","key":"BJGl2_Wt…","signed_at":"2026-12-30T05:38:43Z"}}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "tOpWkXG5…",
+  "ticket": "YHpWeWiF…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -1744,15 +1759,15 @@ HTTP/1.1 202 Accepted
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: 2KfN3p_b…' \
+  -H 'Device-Signature: dR5mt3kn…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"tOpWkXG5…","method":"pin","pin":"580316"}'
+  -d '{"ticket":"YHpWeWiF…","method":"pin","pin":"580316"}'
 ```
 ```http
 HTTP/1.1 202 Accepted
 
 {
-  "ticket": "_1e-EuSh…",
+  "ticket": "zYaq7TGq…",
   "expires_in": 900,
   "next": {
     "action": "verify",
@@ -1767,26 +1782,26 @@ HTTP/1.1 202 Accepted
 **Step 3. The authenticator shows a code.**
 
 ```sh
-bw get totp 5b6642fd-8056-44e2-b2d3-1361489edbad
+bw get totp 820f25cc-b8fb-43b4-ba7c-29e07c024302
 ```
 ```text
-366366
+031393
 ```
 
 **Step 4. Send the code.**
 
 ```sh
 curl -X POST http://localhost:55488/v1/login/step \
-  -H 'Device-Signature: 6M68-erx…' \
+  -H 'Device-Signature: P857I-Zl…' \
   -H 'Content-Type: application/json' \
-  -d '{"ticket":"_1e-EuSh…","method":"mfa_authenticator","code":"366366"}'
+  -d '{"ticket":"zYaq7TGq…","method":"mfa_authenticator","code":"031393"}'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c318-cd3b-75dd-ab9d-453551afd0b1",
-  "account_id": "01a2c318-6e4e-7d81-89df-222d65231cd1",
+  "session_id": "01a2c575-81b4-79a9-8965-6224775d3d01",
+  "account_id": "01a2c575-2225-7b69-96b3-4a96f26dcf1c",
   "device_type": "mobile",
   "methods": [
     "identifier_password",
@@ -1794,11 +1809,11 @@ HTTP/1.1 200 OK
     "mfa_authenticator"
   ],
   "aal": 2,
-  "expires_at": "2026-12-29T19:38:32.251654Z",
-  "refresh_until": "2027-01-05T18:38:32.251654Z",
-  "refresh_nonce": "UsBjs0y3…",
-  "access_token": "RwOO7iTn…",
-  "refresh_token": "2cCjVoEs…"
+  "expires_at": "2026-12-30T06:39:02.196931Z",
+  "refresh_until": "2027-01-06T05:39:02.196931Z",
+  "refresh_nonce": "ZmbwPKrm…",
+  "access_token": "VNUDybo2…",
+  "refresh_token": "2_qWFetX…"
 }
 ```
 
@@ -1806,14 +1821,14 @@ HTTP/1.1 200 OK
 
 ```sh
 curl -X GET http://localhost:55488/v1/session \
-  -H 'Authorization: Bearer RwOO7iTn…'
+  -H 'Authorization: Bearer VNUDybo2…'
 ```
 ```http
 HTTP/1.1 200 OK
 
 {
-  "session_id": "01a2c318-cd3b-75dd-ab9d-453551afd0b1",
-  "account_id": "01a2c318-6e4e-7d81-89df-222d65231cd1",
+  "session_id": "01a2c575-81b4-79a9-8965-6224775d3d01",
+  "account_id": "01a2c575-2225-7b69-96b3-4a96f26dcf1c",
   "device_type": "mobile",
   "methods": [
     "identifier_password",
@@ -1821,7 +1836,7 @@ HTTP/1.1 200 OK
     "mfa_authenticator"
   ],
   "aal": 2,
-  "expires_at": "2026-12-29T19:38:32.251654Z",
-  "refresh_until": "2027-01-05T18:38:32.251654Z"
+  "expires_at": "2026-12-30T06:39:02.196931Z",
+  "refresh_until": "2027-01-06T05:39:02.196931Z"
 }
 ```

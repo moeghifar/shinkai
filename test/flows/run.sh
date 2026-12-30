@@ -76,21 +76,26 @@ call() { # method path [body]
 expect() { [[ $STATUS == *" $1 "* ]] && { [ -z "${2:-}" ] || grep -q "$2" <<<"$BODY"; } || fail "want $*, got $STATUS $BODY"; }
 
 login() { # device type method identifier [more fields as JSON]
-  local at sig body
+  local at body
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  sig=$(printf '%s\n%s\n%s\n%s\n%s' shinkai/v1/login "$3" "$4" "$2" "$at" | sign "$1")
-  body=$(jq -cn --arg m "$3" --arg i "$4" --arg t "$2" --arg k "$(pubkey "$1")" --arg a "$at" --arg s "$sig" --argjson x "${5:-{\}}" \
-    '{method: $m} + (if $i == "" then {} else {identifier: $i} end) + $x + {device: {type: $t, key: $k, signed_at: $a, signature: $s}}')
+  body=$(jq -cn --arg m "$3" --arg i "$4" --arg t "$2" --arg k "$(pubkey "$1")" --arg a "$at" --argjson x "${5:-{\}}" \
+    '{method: $m} + (if $i == "" then {} else {identifier: $i} end) + $x + {device: {type: $t, key: $k, signed_at: $a}}')
   [ "$2" != web ] || HDR+=("Origin: $API")
   TICKET=''
+  signed "$1" shinkai/v1/login "$body"
   call POST /v1/login "$body"
 }
 with_ticket() { # device call fields-as-JSON
-  local body hash
+  local body
   body=$(jq -cn --arg t "$TICKET" --argjson x "$3" '{ticket: $t} + $x')
-  hash=$(printf '%s' "$body" | openssl dgst -sha256 -binary | b64url)
-  HDR+=("Device-Signature: $(printf 'shinkai/v1/login/%s\n%s' "$2" "$hash" | sign "$1")")
+  signed "$1" "shinkai/v1/login/$2" "$body"
   call POST "/v1/login/$2" "$body"
+}
+# every call of a login: the header Device-Signature covers the name of the call and the hash of the body
+signed() { # device name body
+  local hash
+  hash=$(printf '%s' "$3" | openssl dgst -sha256 -binary | b64url)
+  HDR+=("Device-Signature: $(printf '%s\n%s' "$2" "$hash" | sign "$1")")
 }
 session() { # the access token of the last answer
   HDR+=("Authorization: Bearer $(jq -r .access_token <<<"$BODY")")
@@ -552,12 +557,10 @@ Each device has one key pair. With \`openssl\`, as the script does it:
 \`\`\`sh
 $(sed -n '/^b64url()/,/^}/p' test/flows/run.sh | sed "s|\"\$T/\$1.pem\"|\"\$1.pem\"|g")
 
-# POST /v1/login: device.signature covers 5 lines
-printf '%s\n%s\n%s\n%s\n%s' shinkai/v1/login "\$method" "\$identifier" "\$type" "\$signed_at" | sign phone
-
-# every call with a ticket: the header Device-Signature covers the call and the hash of the body
+# every call of a login: the header Device-Signature covers the name of the call and the hash of the body
 hash=\$(printf '%s' "\$body" | openssl dgst -sha256 -binary | b64url)
-printf 'shinkai/v1/login/%s\n%s' step "\$hash" | sign phone
+printf '%s\n%s' shinkai/v1/login "\$hash" | sign phone        # the first step
+printf '%s\n%s' shinkai/v1/login/step "\$hash" | sign phone   # every later call: /step, /challenge, /setup
 \`\`\`
 
 In a browser, [shinkai.js](../examples/web/shinkai.js) does the same.

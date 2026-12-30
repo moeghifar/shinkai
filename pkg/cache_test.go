@@ -470,7 +470,7 @@ func TestSessionCacheEnds(t *testing.T) {
 // Whoever adds a method to Store must decide here whether reads or writes has to know it.
 func TestReadsKnowEveryMethod(t *testing.T) {
 	alone := " LockKeys Keys InsertKey RewrapKey HasAccounts InsertAccount LockAccount VerifyIdentifier Rehash SetPIN SetLocked NoteLogin" +
-		" TouchDevice ForgetDevices Devices Count TakeBack ClearCounts InsertLogin LockLogin AdvanceLogin DeleteLogin SetSetupFactor" +
+		" TouchDevice ForgetDevices Devices Count TakeBack CountBlocked ClearCounts InsertLogin LockLogin AdvanceLogin DeleteLogin SetSetupFactor" +
 		" TakePlace StartCode CountCode EndCode ResetPlace ClaimCode FinishCode QueueNotice ClaimNotice SentNotice RetryNotice" +
 		" InsertFactor UseFactorCounter ActivateFactor ReplaceRecoveryCodes UseRecoveryCode DeleteFactors Purge "
 	known := " Tx AccountByIdentifier AccountByID Identity Login Factors Factor SessionByAccess TrimSessions PutSession EndSession EndSessions "

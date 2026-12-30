@@ -1,6 +1,7 @@
 package shinkai_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -151,13 +152,19 @@ func (r *rig) account(email string, opts ...shinkai.AccountOption) uuid.UUID {
 }
 
 func (r *rig) start(d *device.Device, method, id, password string) (*shinkai.LoginResult, error) {
-	return r.sk.Login.Start(context.Background(), shinkai.LoginInput{Method: method, Identifier: id, Password: shinkai.Secret(password),
-		Device: shinkai.Device(d.FirstStep("mobile", method, id, time.Now())), IP: r.ip})
+	return r.sk.Login.Start(context.Background(), r.first(d, shinkai.LoginInput{Method: method, Identifier: id, Password: shinkai.Secret(password),
+		Device: shinkai.Device(d.FirstStep("mobile", time.Now()))}))
 }
 
-func (r *rig) call(d *device.Device, name string, body map[string]string) shinkai.TicketCall {
+// first signs the body of a first step.
+func (r *rig) first(d *device.Device, in shinkai.LoginInput) shinkai.SignedCall {
+	b, _ := json.Marshal(in)
+	return shinkai.SignedCall{IP: r.ip, Body: b, Signature: d.SignCall("shinkai/v1/login", b)}
+}
+
+func (r *rig) call(d *device.Device, name string, body map[string]string) shinkai.SignedCall {
 	b, _ := json.Marshal(body)
-	return shinkai.TicketCall{IP: r.ip, Body: b, Signature: d.TicketCall("shinkai/v1/login/"+name, b)}
+	return shinkai.SignedCall{IP: r.ip, Body: b, Signature: d.SignCall("shinkai/v1/login/"+name, b)}
 }
 
 func (r *rig) step(d *device.Device, ticket shinkai.Secret, method, value string) (*shinkai.LoginResult, error) {
@@ -271,27 +278,44 @@ func TestDeviceSignature(t *testing.T) {
 	r := newRig(t, `{}`)
 	r.account("budi@example.com")
 	d := newDevice()
-	ok := shinkai.LoginInput{Method: "identifier_password", Identifier: "budi@example.com", Password: goodPassword, IP: r.ip,
-		Device: shinkai.Device(d.FirstStep("mobile", "identifier_password", "budi@example.com", time.Now()))}
-	for name, change := range map[string]func(*shinkai.LoginInput){
-		"other address": func(in *shinkai.LoginInput) { in.Identifier = "ani@example.com" },
-		"other type":    func(in *shinkai.LoginInput) { in.Device.Type = "web" },
-		"other key":     func(in *shinkai.LoginInput) { in.Device.Key = newDevice().FirstStep("mobile", "", "", time.Now()).Key },
-		"none":          func(in *shinkai.LoginInput) { in.Device.Signature = "" },
-		"old": func(in *shinkai.LoginInput) {
-			in.Device = shinkai.Device(d.FirstStep("mobile", in.Method, in.Identifier, time.Now().Add(-6*time.Minute)))
-		},
-		"future": func(in *shinkai.LoginInput) {
-			in.Device = shinkai.Device(d.FirstStep("mobile", in.Method, in.Identifier, time.Now().Add(6*time.Minute)))
-		},
-		"no ip": func(in *shinkai.LoginInput) { in.IP = "" },
+	body := func(at time.Time) shinkai.LoginInput {
+		return shinkai.LoginInput{Method: "identifier_password", Identifier: "budi@example.com", Password: goodPassword,
+			Device: shinkai.Device(d.FirstStep("mobile", at))}
+	}
+	ok := r.first(d, body(time.Now()))
+	// every part of the body is signed: one changed byte anywhere is refused
+	changed := func(old, new string) func(*shinkai.SignedCall) {
+		return func(c *shinkai.SignedCall) {
+			if c.Body = bytes.Replace(c.Body, []byte(old), []byte(new), 1); bytes.Equal(c.Body, ok.Body) {
+				t.Fatal("nothing changed: ", old)
+			}
+		}
+	}
+	other := newDevice()
+	for name, change := range map[string]func(*shinkai.SignedCall){
+		"other address":   changed("budi@", "ani@"),
+		"other password":  changed(goodPassword, goodPassword+"x"),
+		"added locale":    changed(`{"method"`, `{"locale":"id","method"`),
+		"other key":       changed(d.PublicKey(), other.PublicKey()),
+		"other time":      changed(`"signed_at":"2`, `"signed_at":"3`),
+		"none":            func(c *shinkai.SignedCall) { c.Signature = "" },
+		"of another key":  func(c *shinkai.SignedCall) { c.Signature = other.SignCall("shinkai/v1/login", c.Body) },
+		"of another call": func(c *shinkai.SignedCall) { c.Signature = d.SignCall("shinkai/v1/login/step", c.Body) },
+		"old":             func(c *shinkai.SignedCall) { *c = r.first(d, body(time.Now().Add(-6*time.Minute))) },
+		"future":          func(c *shinkai.SignedCall) { *c = r.first(d, body(time.Now().Add(6*time.Minute))) },
+		"no ip":           func(c *shinkai.SignedCall) { c.IP = "" },
 	} {
-		in := ok
-		change(&in)
-		_, err := r.sk.Login.Start(context.Background(), in)
+		c := ok
+		change(&c)
+		_, err := r.sk.Login.Start(context.Background(), c)
 		if !shinkai.IsCode(err, shinkai.CodeValidation) {
 			t.Error(name, err)
 		}
+	}
+	web := ok
+	web.Web = true // a browser can't be a mobile device
+	if _, err := r.sk.Login.Start(context.Background(), web); !shinkai.IsCode(err, shinkai.CodeOriginForbidden) {
+		t.Error("mobile from a browser:", err)
 	}
 	if _, err := r.sk.Login.Start(context.Background(), ok); err != nil {
 		t.Fatal(err)

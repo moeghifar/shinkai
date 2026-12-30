@@ -16,7 +16,6 @@ func testMessages(t *testing.T) {
 		return `{"login":{"options":[{"steps":["identifier_password"]},{"steps":["email_otp"]},{"steps":["phone_otp"]}]},"methods":{"email_otp":` + o + `,"phone_otp":` + o + `},` + fast + `}`
 	}
 	s := d.serve(t, conf(100))
-	few := d.serve(t, conf(5))
 	sent := func(c *C, what string, r *answer, want bool, low, high int) {
 		c.Helper()
 		if r.status != 202 || r.Sent == nil || *r.Sent != want || r.ResendAfter < low || r.ResendAfter > high {
@@ -132,10 +131,11 @@ func testMessages(t *testing.T) {
 		c.proved("401 after 61 s with ttl 1 minute; a new code 200")
 	})
 
-	check(t, "a stranger uses up the tries: the code of the owner still works once", "messages 4", func(c *C) {
+	check(t, "a stranger uses up the tries: after the password the code of the owner still works once", "messages 4", func(c *C) {
+		both := d.serve(c.T, strings.Replace(conf(5), `{"steps":["identifier_password"]}`, `{"steps":["identifier_password","email_otp"]}`, 1))
 		p, q := d.create(c), d.create(c)
 		for _, x := range []*person{p, q} {
-			evil := newApp(c, few, "mobile")
+			evil := newApp(c, both, "mobile")
 			sent(c, "stranger", evil.email(x), true, 30, 30)
 			code := w.inbox.take(c, x.email).code
 			for range 5 {
@@ -146,20 +146,21 @@ func testMessages(t *testing.T) {
 			c.Fatalf("%d of 2 addresses are blocked", n)
 		}
 		time.Sleep(31 * time.Second)
-		a, b, evil := newApp(c, few, "mobile"), newApp(c, few, "mobile"), newApp(c, few, "mobile")
-		sent(c, "owner", a.email(p), true, 60, 60)
+		a, b, evil := newApp(c, both, "mobile"), newApp(c, both, "mobile"), newApp(c, both, "mobile")
+		// a code as the first step is no exception: else every new code would be a free guess for a stranger
+		sent(c, "stranger again", evil.email(p), true, 60, 60)
 		code := w.inbox.take(c, p.email).code
-		sent(c, "stranger again", evil.email(p), false, 50, 60)
-		for range 6 {
-			c.want("stranger without a code", evil.step("email_otp", wrong(code)), 401, "LOGIN-CODE-INVALID")
-		}
-		a.signedIn(d, p, a.step("email_otp", code), 1, "email_otp")
+		c.want("first step, right code, first try", evil.step("email_otp", code), 429, "LOGIN-RATE-LIMITED")
+		c.want("password of the owner", a.password(p), 202, "")
+		sent(c, "owner", a.challenge("email_otp"), true, 30, 30)
+		a.signedIn(d, p, a.step("email_otp", w.inbox.take(c, p.email).code), 1, "identifier_password", "email_otp")
 		// control: the block is real, only the first try passes it
-		sent(c, "owner of the control", b.email(q), true, 60, 60)
+		c.want("password of the control", b.password(q), 202, "")
+		sent(c, "owner of the control", b.challenge("email_otp"), true, 30, 30)
 		code = w.inbox.take(c, q.email).code
 		c.want("wrong first try", b.step("email_otp", wrong(code)), 401, "LOGIN-CODE-INVALID")
 		r := c.want("right second try", b.step("email_otp", code), 429, "LOGIN-RATE-LIMITED")
-		c.proved("the address is blocked (banned_until), the stranger can't send or break anything; the first try of the owner 200; control: a second try 429 for %d s", r.retry())
+		c.proved("the address is blocked (banned_until); a code as first step 429 even at its first try; after the password the first try of the owner 200; control: a second try 429 for %d s", r.retry())
 	})
 
 	check(t, "the waits of a stranger don't show whether the owner logs in", "messages 5", func(c *C) {

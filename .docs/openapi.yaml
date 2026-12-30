@@ -53,6 +53,7 @@ paths:
       summary: First step
       parameters:
       - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/DeviceSignature'
       requestBody:
         required: true
         description: At most 8 KiB, only these fields, each once.
@@ -70,7 +71,6 @@ paths:
                     type: web
                     key: Bkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
                     signed_at: "2026-12-29T03:00:00Z"
-                    signature: ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
               email_code:
                 value:
                   method: email_otp
@@ -80,7 +80,6 @@ paths:
                     type: web
                     key: Bkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
                     signed_at: "2026-12-29T03:00:00Z"
-                    signature: ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
               google:
                 value:
                   method: oidc:google
@@ -88,7 +87,6 @@ paths:
                     type: web
                     key: Bkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
                     signed_at: "2026-12-29T03:00:00Z"
-                    signature: ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
       responses:
         "200":
           description: Signed in
@@ -732,7 +730,7 @@ components:
       name: Device-Signature
       in: header
       required: true
-      description: 'ECDSA P-256 with SHA-256 over 2 lines. Line 1: the name of the call, such as `shinkai/v1/login/step`. Line 2: the SHA-256 of the body exactly as sent, as base64url.'
+      description: 'ECDSA P-256 with SHA-256 over 2 lines. Line 1: the name of the call, `shinkai/v1/login` for the first step, then `shinkai/v1/login/step` and so on. Line 2: the SHA-256 of the body exactly as sent, as base64url.'
       schema:
         $ref: '#/components/schemas/Signature'
   headers:
@@ -763,7 +761,6 @@ components:
       - type
       - key
       - signed_at
-      - signature
       properties:
         type:
           enum:
@@ -775,9 +772,7 @@ components:
           type: string
           format: date-time
           pattern: Z$
-        signature:
-          $ref: '#/components/schemas/Signature'
-          description: 'Over 5 lines: `shinkai/v1/login`, `method`, `identifier` as sent (empty if none), `type`, `signed_at`.'
+          description: The time of the device. The whole body is signed, see the header `Device-Signature`.
     Options:
       type: object
       additionalProperties: false

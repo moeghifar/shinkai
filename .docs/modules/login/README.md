@@ -84,7 +84,8 @@ Every first step sends the device:
 | `type` | `web` or `mobile` |
 | `key` | public key, 87 characters. The private key stays in WebCrypto, Secure Enclave or Android Keystore |
 | `signed_at` | time on the device; at most `device_clock_skew` away from the server |
-| `signature` | over the 5 lines `shinkai/v1/login`, `method`, `identifier` (empty if none), `type`, `signed_at` |
+
+The header `Device-Signature` signs the whole body with this key: see [Device signature](../../architecture/http.md#device-signature).
 
 **Password**
 ```json
@@ -92,7 +93,7 @@ Every first step sends the device:
   "method": "identifier_password",
   "identifier": "budi@example.com",
   "password": "kopi hitam tanpa gula",
-  "device": { "type": "web", "key": "<87 characters>", "signed_at": "2026-12-29T03:00:00Z", "signature": "<86 characters>" }
+  "device": { "type": "web", "key": "<87 characters>", "signed_at": "2026-12-29T03:00:00Z" }
 }
 ```
 **The others** send the same `device`, and:
@@ -230,9 +231,9 @@ In one transaction, with the login row locked first and then the account row:
 |---|---|
 | xttp | `sk.Mount(api.Group("/v1"))`: all calls |
 | Fiber | `app.Post("/masuk", sk.LoginHandler())`, and `OptionsHandler`, `ChallengeHandler`, `StepHandler`, `SetupHandler`: your own paths |
-| Direct | `sk.Login.Start(ctx, in)`, then `Challenge`, `Step`, `Setup` |
+| Direct | `sk.Login.Start(ctx, call)`, then `Challenge`, `Step`, `Setup` |
 
-With a direct call you must pass the client's IP; without it the call is refused. The returned error hides the same reasons as HTTP.
+Every direct call takes a `SignedCall`: the body exactly as the device sent it, its `Device-Signature`, and the client's IP; without the IP the call is refused. Pass the bytes on unchanged, because the signature covers them. [examples/direct](../../../examples/direct/main.go) shows it. The returned error hides the same reasons as HTTP.
 
 ## Queries
 

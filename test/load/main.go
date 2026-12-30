@@ -859,7 +859,7 @@ func (b *bench) client() error {
 	d := b.devs[0]
 	begin := time.Now()
 	for range 2000 {
-		d.FirstStep("mobile", "identifier_password", email(1), begin)
+		d.SignCall("shinkai/v1/login", nil)
 	}
 	b.note("One device signature in the client", "%s", (time.Since(begin) / 2000).Round(100*time.Nanosecond))
 	hash := func() { pbkdf2.Key(sha256.New, password, make([]byte, 16), 600_000, 32) }
@@ -997,8 +997,14 @@ func (b *bench) attempt(people int) attempt {
 		b.bad("more logins than devices: some took the place of another")
 	}
 	a.dev = b.devs[round%devicesPer]
-	a.req = post("/v1/login", a.ip, "", loginBody(a.dev, "identifier_password", email(a.who), password))
+	a.req = firstPost(a.ip, a.dev, "identifier_password", email(a.who), password)
 	return a
+}
+
+// firstPost is a first step, signed by the device over the whole body.
+func firstPost(ip string, d *device.Device, method, identifier, pw string) []byte {
+	body := loginBody(d, method, identifier, pw)
+	return post("/v1/login", ip, d.SignCall("shinkai/v1/login", body), body)
 }
 
 func loginBody(d *device.Device, method, identifier, pw string) []byte {
@@ -1007,7 +1013,7 @@ func loginBody(d *device.Device, method, identifier, pw string) []byte {
 		Identifier string        `json:"identifier"`
 		Password   string        `json:"password,omitempty"`
 		Device     device.Fields `json:"device"`
-	}{method, identifier, pw, d.FirstStep("mobile", method, identifier, time.Now())})
+	}{method, identifier, pw, d.FirstStep("mobile", time.Now())})
 	return b
 }
 
@@ -1055,7 +1061,7 @@ func (b *bench) login() error {
 // ticketCall sends one later step, signed by the same device.
 func ticketCall(c *conn, d *device.Device, ip, call string, fields map[string]string) (int, []byte, error) {
 	body, _ := json.Marshal(fields)
-	return c.do(post("/v1/login/"+call, ip, d.TicketCall("shinkai/v1/login/"+call, body), body))
+	return c.do(post("/v1/login/"+call, ip, d.SignCall("shinkai/v1/login/"+call, body), body))
 }
 
 func ticketOf(body []byte) string {
@@ -1075,7 +1081,7 @@ func (b *bench) pin() error {
 			i := int(n.Add(1) - 1)
 			// from the end of the device list, which the password logins have not reached
 			who, dev, ip := i%pinPeople, b.devs[devicesPer-1-i/pinPeople%(devicesPer/2)], ipOf(i%60_000)
-			status, body, err := c.do(post("/v1/login", ip, "", loginBody(dev, "identifier_password", email(who), password)))
+			status, body, err := c.do(firstPost(ip, dev, "identifier_password", email(who), password))
 			if out := outcome(202, status, body, err); out != "ok" {
 				return out
 			}
@@ -1130,7 +1136,7 @@ func (b *bench) mail() error {
 		l := load{name: x.name, conns: min(x.count, 1000), count: x.count, rate: x.rate,
 			prep: func(i int) []byte {
 				d := b.devs[i%devicesPer]
-				return post("/v1/login", ipOf(i), "", loginBody(d, "email_otp", email(first+i), ""))
+				return firstPost(ipOf(i), d, "email_otp", email(first+i), "")
 			},
 			do: func(c *conn, i int, req []byte) string {
 				asked[i] = time.Now()
@@ -1207,7 +1213,7 @@ func (b *bench) mixed() error {
 			if x.unknown {
 				l.good = []string{"LOGIN-INVALID", busy}
 				l.prep = func(i int) []byte {
-					return post("/v1/login", ipOf(i%60_000), "", loginBody(b.devs[0], "identifier_password", fmt.Sprintf("person%06d@example.org", i), password))
+					return firstPost(ipOf(i%60_000), b.devs[0], "identifier_password", fmt.Sprintf("person%06d@example.org", i), password)
 				}
 			}
 			wg.Go(func() { b.run("mixed", l) })
@@ -1238,7 +1244,7 @@ func (b *bench) flood() error {
 		return err
 	}
 	b.warm()
-	req := post("/v1/login", "10.9.9.9", "", loginBody(b.devs[0], "identifier_password", "nobody@example.com", password))
+	req := firstPost("10.9.9.9", b.devs[0], "identifier_password", "nobody@example.com", password)
 	for _, n := range []int{256, 4096} {
 		r := b.run("flood", load{name: "login requests from one IP, over the limit", conns: n, time: *secs, good: []string{limited, "LOGIN-INVALID"},
 			prep: func(int) []byte { return req },

@@ -157,7 +157,7 @@ const (
 
 func firstStep(kind string) string {
 	return `{"method":"identifier_password","identifier":"budi@example.com","password":"` + planted + `","device":{"type":"` + kind +
-		`","key":"k","signed_at":"t","signature":"s"}}`
+		`","key":"k","signed_at":"t"}}`
 }
 
 func TestHTTPRequestRules(t *testing.T) {
@@ -258,6 +258,7 @@ func TestHTTPOrigin(t *testing.T) {
 	tests := []struct {
 		name, origin, host string
 		trusted, proxies   []string
+		public             string
 		headers            []string
 		want               bool
 	}{
@@ -301,10 +302,19 @@ func TestHTTPOrigin(t *testing.T) {
 		{name: "nearest proxy wins", origin: "http://evil.test", proxies: []string{proxy}, headers: []string{"X-Forwarded-Host: evil.test, example.com"}},
 		{name: "nearest proxy wins, lines", origin: "http://evil.test", proxies: []string{proxy}, headers: []string{"X-Forwarded-Host: evil.test", "X-Forwarded-Host: example.com"}},
 		{name: "forwarded garbage", origin: "http://example.com", proxies: []string{proxy}, headers: []string{"X-Forwarded-Proto: gopher"}},
+
+		{name: "public origin", origin: "https://id.example.com", public: "https://id.example.com", want: true},
+		{name: "public origin, the host of the request counts no more", origin: "http://example.com", public: "https://id.example.com"},
+		{name: "public origin, a forwarded host counts no more", origin: "http://evil.test", public: "https://id.example.com",
+			proxies: []string{proxy}, headers: []string{"X-Forwarded-Host: evil.test"}},
+		{name: "public origin, trusted still counts", origin: "https://app.example.org", public: "https://id.example.com",
+			trusted: []string{"https://app.example.org"}, want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newHTTPFixture(func(s *Settings) { s.TrustedOrigins, s.TrustedProxies = tt.trusted, tt.proxies })
+			f := newHTTPFixture(func(s *Settings) {
+				s.TrustedOrigins, s.TrustedProxies, s.PublicOrigin = tt.trusted, tt.proxies, tt.public
+			})
 			app := fiber.New()
 			app.Post("/", f.s.LoginHandler())
 			addr := serveHTTP(t, app, nil)
@@ -389,13 +399,13 @@ func TestHTTPClientIP(t *testing.T) {
 }
 
 // Fiber uses its buffers again: what a call keeps must not change with the next request on the connection.
-func TestHTTPTicketCallIsACopy(t *testing.T) {
+func TestHTTPSignedCallIsACopy(t *testing.T) {
 	f := newHTTPFixture(func(s *Settings) { s.TrustedProxies = []string{"127.0.0.1"} })
 	g := f.s.guard()
-	var calls []TicketCall
+	var calls []SignedCall
 	app := fiber.New()
 	app.Post("/", g.handle("step", CodeFailed, func(c fiber.Ctx) error {
-		call, err := g.readTicket(c, "step", maxStepBody)
+		call, err := g.readCall(c, "step", maxStepBody)
 		calls = append(calls, call)
 		return err
 	}))
@@ -414,19 +424,6 @@ func TestHTTPTicketCallIsACopy(t *testing.T) {
 		if string(c.Body) != `{"ticket":"`+x+`" }` || c.Signature != "sig-"+x || c.IP != "2001:db8::"+x || !c.Web {
 			t.Errorf("call %s: %+v %s", x, c, c.Body)
 		}
-	}
-}
-
-func TestHTTPLoginInput(t *testing.T) {
-	f := newHTTPFixture(nil)
-	g := f.s.guard()
-	var in LoginInput
-	var web bool
-	app := fiber.New()
-	app.Post("/", g.handle("login", CodeFailed, func(c fiber.Ctx) (err error) { in, web, err = g.readLogin(c); return err }))
-	rawHTTP(t, serveHTTP(t, app, nil), "POST /", firstStep("web"), ctJSON, webOrigin)
-	if in.Identifier != "budi@example.com" || string(in.Password) != planted || in.IP != "127.0.0.1" || in.Device.Type != "web" || !web {
-		t.Errorf("%+v %v", in, web)
 	}
 }
 

@@ -428,6 +428,9 @@ func (c *client) send(method, path string, body []byte, with ...change) answer {
 	if c.typ == "web" {
 		req.Header.Set("Origin", c.s.base)
 	}
+	if sig := firstSig(body); sig != "" && method == http.MethodPost && path == "/v1/login" {
+		req.Header.Set("Device-Signature", sig)
+	}
 	for _, f := range with {
 		f(req)
 	}
@@ -442,13 +445,29 @@ func (c *client) send(method, path string, body []byte, with ...change) answer {
 	return answer{res.StatusCode, res.Header, b, time.Since(start)}
 }
 
+// firstSigs holds the signature of every first step that firstBody made, by its exact bytes: a body that was
+// changed later has none, like at a real attacker.
+var firstSigs sync.Map
+
+func firstSig(body []byte) string {
+	sig, _ := firstSigs.Load(string(body))
+	s, _ := sig.(string)
+	return s
+}
+
+// signFirst signs the body of a first step with the key of this device.
+func (c *client) signFirst(body []byte) []byte {
+	firstSigs.Store(string(body), c.dev.SignCall("shinkai/v1/login", body))
+	return body
+}
+
 func (c *client) firstBody(method, identifier, pw string) []byte {
-	m := object{"method": method, "identifier": identifier, "device": c.dev.FirstStep(c.typ, method, identifier, time.Now())}
+	m := object{"method": method, "identifier": identifier, "device": c.dev.FirstStep(c.typ, time.Now())}
 	if pw != "" {
 		m["password"] = pw
 	}
 	b, _ := json.Marshal(m)
-	return b
+	return c.signFirst(b)
 }
 
 func (c *client) password(identifier, pw string, with ...change) answer {
@@ -464,7 +483,7 @@ func (c *client) email(identifier string) answer {
 // signed sends exactly this body with the signature of this device for this call.
 func (c *client) signed(call string, body []byte, with ...change) answer {
 	c.s.t.Helper()
-	return c.send("POST", "/v1/login/"+call, body, append([]change{header("Device-Signature", c.dev.TicketCall("shinkai/v1/login/"+call, body))}, with...)...)
+	return c.send("POST", "/v1/login/"+call, body, append([]change{header("Device-Signature", c.dev.SignCall("shinkai/v1/login/"+call, body))}, with...)...)
 }
 
 func (c *client) call(call, ticket, method string, kv ...string) answer {

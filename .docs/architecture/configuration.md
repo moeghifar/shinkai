@@ -249,6 +249,7 @@ It shows every block. The values are examples, not all of them defaults. OIDC, p
 | `notices` | which security notices are sent | [Messages](../modules/messages/README.md) |
 | `i18n`, `messages` | languages, and your own texts per error code | |
 | `trusted_origins` | other websites that may call the API | [HTTP](http.md#requests-from-other-websites) |
+| `public_origin` | the address of this service as browsers see it, such as `https://id.example.com`. When set, only this and `trusted_origins` count as the own website, and the `Host` and `X-Forwarded-Host` headers are ignored for that. Set it in production. Empty: taken from the request | [HTTP](http.md#requests-from-other-websites) |
 | `trusted_proxies` | whose `X-Forwarded-For` is believed. **Behind a proxy you must set it**, otherwise everybody shares one IP | |
 | `show` | reveal the exact reason of a failure, to clients or in the log. Both off | [Security](security.md#what-is-hidden) |
 | `log` | level and format | |
@@ -282,7 +283,7 @@ It shows every block. The values are examples, not all of them defaults. OIDC, p
 One rule for wrong tries, the same for every method:
 
 ```json
-{ "tries_per_delay": 10, "delays": ["10m", "1h"], "final": { "action": "wait", "wait": "24h" }, "reset_after": "168h" }
+{ "tries_per_delay": 10, "delays": ["10m", "1h"], "final": { "action": "wait", "wait": "24h" }, "reset_after": "168h", "lock_after": 100 }
 ```
 
 | Field | Meaning |
@@ -291,9 +292,10 @@ One rule for wrong tries, the same for every method:
 | `delays` | the waiting times, one after the other, equal or growing |
 | `final` | when the list is used up. `wait`: this time, again and again. `lock`: until your app calls `Unlock` |
 | `reset_after` | the count starts at zero after this long without a try. It can't be shorter than the longest wait |
+| `lock_after` | after this many wrong tries in a row the method is locked until `Unlock` or a new password, whatever `final` says. Default 100 (NIST SP 800-63B). 0: never |
 | `new_logins` | PIN only: how often a new login gives another round before `final`, see [PIN](../modules/login/pin-and-mfa.md#pin) |
 
-This example: wrong try 10 waits 10 minutes, 20 waits 1 hour, 30, 40 and so on wait 24 hours.
+This example: wrong try 10 waits 10 minutes, 20 waits 1 hour, 30, 40 and so on wait 24 hours, and try 100 locks the method.
 
 ## Refused at start
 

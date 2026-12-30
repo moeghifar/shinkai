@@ -144,6 +144,9 @@ func (a *app) send(method, path string, body []byte, header map[string]string) *
 	h := map[string]string{"X-Forwarded-For": a.ip}
 	if method == http.MethodPost {
 		h["Content-Type"] = "application/json"
+		if path == "/login" { // the first step: this device signs the body as it is sent
+			h["Device-Signature"] = a.dev.SignCall("shinkai/v1/login", body)
+		}
 		if a.kind == "web" {
 			h["Origin"] = "https://app.example.com"
 			h["Sec-Fetch-Site"] = "cross-site"
@@ -201,9 +204,9 @@ func (a *app) send(method, path string, body []byte, header map[string]string) *
 
 type fields = map[string]any
 
-// firstBody signs the first step.
+// firstBody is the body of the first step. send signs it.
 func (a *app) firstBody(method, identifier string, more fields) []byte {
-	f := fields{"method": method, "identifier": identifier, "device": a.dev.FirstStep(a.kind, method, identifier, time.Now())}
+	f := fields{"method": method, "identifier": identifier, "device": a.dev.FirstStep(a.kind, time.Now())}
 	for k, v := range more {
 		f[k] = v
 	}
@@ -241,7 +244,7 @@ func ticketBody(call, ticket, method, value string) []byte {
 }
 
 func (a *app) sign(call string, body []byte) map[string]string {
-	return map[string]string{"Device-Signature": a.dev.TicketCall("shinkai/v1/login/"+call, body)}
+	return map[string]string{"Device-Signature": a.dev.SignCall("shinkai/v1/login/"+call, body)}
 }
 
 func (a *app) call(call, method, value string) *answer {

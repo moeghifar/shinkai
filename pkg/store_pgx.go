@@ -265,8 +265,10 @@ WHERE id = $1`, id)
 
 // wrong tries
 
-// The end of the block that try n starts at time c, if any. $3 tries_per_delay, $4 delays, $5 final wait (NULL = forever).
-const blockSQL = `CASE WHEN n % $3::int <> 0 THEN NULL
+// The end of the block that try n starts at time c, if any. $3 tries_per_delay, $4 delays, $5 final wait (NULL = forever),
+// $7 tries in a row until the block is for ever (0 = never).
+const blockSQL = `CASE WHEN $7::int > 0 AND n >= $7::int THEN 'infinity'
+    WHEN n % $3::int <> 0 THEN NULL
     WHEN n / $3::int <= cardinality($4::interval[]) THEN c + ($4::interval[])[n / $3::int]
     WHEN $5::interval IS NULL THEN 'infinity' ELSE c + $5::interval END`
 
@@ -290,7 +292,7 @@ func (s *pgxStore) Count(ctx context.Context, kind string, hash []byte, r CountR
 		final = &r.FinalWait
 	}
 	c := Counted{OK: true}
-	err := s.db.QueryRow(ctx, countSQL, kind, hash, r.TriesPerDelay, r.Delays, final, r.ResetAfter).
+	err := s.db.QueryRow(ctx, countSQL, kind, hash, r.TriesPerDelay, r.Delays, final, r.ResetAfter, r.LockAfter).
 		Scan(&c.Tries, &c.Forever, &c.BlockedFor)
 	if err == nil {
 		return c, nil
@@ -318,6 +320,14 @@ UPDATE shinkai_attempts
 SET tries = tries - 1, banned_until = CASE WHEN tries = $3 THEN NULL ELSE banned_until END,
     reset_at = CASE WHEN tries = 1 THEN clock_timestamp() ELSE reset_at END
 WHERE kind = $1 AND lookup_hash = $2 AND tries > 0`, kind, hash, n)
+}
+
+func (s *pgxStore) CountBlocked(ctx context.Context, kind string, hash []byte, lockAfter int) error {
+	return s.exec(ctx, `
+UPDATE shinkai_attempts
+SET tries = tries + 1,
+    banned_until = CASE WHEN $3::int > 0 AND tries + 1 >= $3::int THEN 'infinity' ELSE banned_until END
+WHERE kind = $1 AND lookup_hash = $2 AND tries < 2000000000`, kind, hash, lockAfter)
 }
 
 func (s *pgxStore) ClearCounts(ctx context.Context, kinds []string, hashes [][]byte) error {

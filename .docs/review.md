@@ -13,12 +13,13 @@ The login was attacked on paper from every position: nothing, only the email, th
 
 | Attack | Answer |
 |---|---|
-| Guess a password | 10 tries, then blocks; counted before the check, over all servers |
+| Guess a password | 10 tries, then blocks, and a lock after 100 in a row; counted before the check, over all servers |
 | Try one password on many accounts | limits per IP; every wrong try is an event for your monitoring. A large botnet is slowed, not stopped |
-| Guess a code | 5 tries per code, and blocks per address after 10 wrong ones, no matter how many codes; bound to the login that asked |
+| Guess a code | 5 tries per code, and blocks per address after 10 wrong ones, no matter how many codes; locked after 100 in a row; bound to the login that asked |
 | Find out who has an account | same answers, work and waiting times; details only after a correct first step |
 | Skip a step, or change their order | the server computes what is next; the client can't send it |
 | Use a stolen ticket | useless without the device key, dead after one step |
+| Change or replay a recorded request | the device signs the whole body of every call; a first step is also refused after 5 minutes |
 | Log someone in to the attacker's account | Origin check, `state`, and the device key of the start is needed at the end |
 | Swap OIDC codes or providers | PKCE, `nonce`, exact `iss` and `aud`, own redirect address per provider |
 | Take over by email at OIDC | only verified emails, own MFA and a code by email; one link per provider and account |
@@ -41,12 +42,12 @@ These are known and accepted.
 |---|---|---|
 | **Phishing** of password, code, PIN and authenticator code | a fake page can pass them on in real time | passkeys. They are the only method here that a fake page can't use |
 | **Mailbox taken over** | with `email_otp` as first step, the mailbox is the account | MFA, or a PIN |
-| **A stranger keeps the `open` place busy** | they only need your address. On a **new** device you may then wait up to 1 hour for a code by email, and until the next day for one by SMS. A code you already have keeps working; known devices and codes after a correct password are not affected | offer a second way to log in |
+| **A stranger keeps the `open` place busy** | they only need your address. On a **new** device you may then wait up to 1 hour for a code by email, and until the next day for one by SMS. Known devices and codes after a correct password are not affected | offer a second way to log in |
 | **Cost of SMS** | somebody with a list of 10,000 real customer numbers can cause 50,000 messages a day | a spending limit at your SMS provider; ask for a password first |
 | **Guessing codes over many accounts**, if a code is the only step | the limits are per address and per IP; a large attack spreads over both | MFA or a PIN as second step; `digits: 8` makes it 100 times harder |
 | **Notices go to one mailbox** | NIST wants at least two addresses. Whoever reads the mailbox can delete the notice | your app also tells the person, with `OnEvent` |
 | **The lookup key can't be replaced** | OIDC links and recovery codes can't be calculated again from what is stored | it is encrypted with the master key |
-| **Blocks end by themselves** | NIST wants a login method disabled after 100 wrong tries in a row; ours waits 24 hours each time | `"final": { "action": "lock" }` |
+| **A stranger can lock a method for new devices** | NIST wants a method disabled after 100 wrong tries in a row, and `lock_after` does that. Somebody who only knows your address can reach 100 in about 6 days. Known devices keep working | `Unlock`, a new password, or `"lock_after": 0` if you prefer waits that never end |
 | **PIN with a code by email** | by NIST, 6 digits are not a password | add MFA |
 | **Provider taken over**, with `join` | it can open accounts with an email in `trusted_email_domains` | `refuse`, or MFA for everybody |
 | **Password thief before the person set up MFA**, account without email | nothing else is left to check | require MFA from the first login; have an email |

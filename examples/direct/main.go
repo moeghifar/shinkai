@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -47,12 +48,20 @@ func run(ctx context.Context, email, password string) error {
 	if err != nil {
 		return err
 	}
-	res, err := sk.Login.Start(ctx, shinkai.LoginInput{
+	// A real app gets body and signature from the phone or browser and passes them on unchanged.
+	body, err := json.Marshal(shinkai.LoginInput{
 		Method:     shinkai.MethodPassword,
 		Identifier: email,
 		Password:   shinkai.Secret(password),
-		Device:     shinkai.Device(dev.FirstStep("mobile", shinkai.MethodPassword, email, time.Now())),
-		IP:         "127.0.0.1", // the IP of the person, needed for the limits
+		Device:     shinkai.Device(dev.FirstStep("mobile", time.Now())),
+	})
+	if err != nil {
+		return err
+	}
+	res, err := sk.Login.Start(ctx, shinkai.SignedCall{
+		IP:        "127.0.0.1", // the IP of the person, needed for the limits
+		Body:      body,
+		Signature: dev.SignCall("shinkai/v1/login", body),
 	})
 	switch {
 	case shinkai.IsCode(err, shinkai.CodeInvalid):

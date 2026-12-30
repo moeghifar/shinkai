@@ -16,7 +16,7 @@ type counter struct {
 
 // ruleOf writes a Throttle in the form of the counting statement.
 func ruleOf(method string, t Throttle) CountRule {
-	r := CountRule{TriesPerDelay: t.TriesPerDelay, Delays: durations(t.Delays), ResetAfter: t.ResetAfter.D()}
+	r := CountRule{TriesPerDelay: t.TriesPerDelay, Delays: durations(t.Delays), ResetAfter: t.ResetAfter.D(), LockAfter: t.LockAfter}
 	if t.Final.Action != "lock" {
 		r.FinalWait = t.Final.Wait.D()
 	}

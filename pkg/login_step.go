@@ -11,7 +11,7 @@ import (
 )
 
 // Step proves one more step, or finishes adding a method.
-func (l *Login) Step(ctx context.Context, c TicketCall) (*LoginResult, error) {
+func (l *Login) Step(ctx context.Context, c SignedCall) (*LoginResult, error) {
 	return call(ctx, l.s, "step", CodeFailed, func(ctx context.Context, ev *Event) (*LoginResult, error) {
 		t, err := l.open(ctx, ev, c, "step")
 		if err != nil {

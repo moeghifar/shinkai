@@ -33,6 +33,7 @@ type Settings struct {
 	I18n           I18nSettings                 `json:"i18n"`
 	Messages       map[string]map[string]string `json:"messages"` // locale → code → text
 	TrustedOrigins []string                     `json:"trusted_origins"`
+	PublicOrigin   string                       `json:"public_origin,omitempty"` // how browsers see this service; "" = from the request
 	TrustedProxies []string                     `json:"trusted_proxies"`
 	Show           ShowSettings                 `json:"show"`
 	Log            LogSettings                  `json:"log"`
@@ -99,6 +100,7 @@ type Throttle struct {
 	NewLogins     int        `json:"new_logins,omitempty"` // PIN only
 	Final         Final      `json:"final"`
 	ResetAfter    Duration   `json:"reset_after"`
+	LockAfter     int        `json:"lock_after"` // wrong tries in a row until the method is locked. 0 = never
 }
 
 type Final struct {
@@ -312,7 +314,7 @@ func DefaultSettings() *Settings {
 func allDefaults() *Settings {
 	const s, m, h = Duration(time.Second), Duration(time.Minute), Duration(time.Hour)
 	wrongTries := func(n int, reset Duration, delays ...Duration) Throttle {
-		return Throttle{TriesPerDelay: n, Delays: delays, Final: Final{"wait", 24 * h}, ResetAfter: reset}
+		return Throttle{TriesPerDelay: n, Delays: delays, Final: Final{"wait", 24 * h}, ResetAfter: reset, LockAfter: 100}
 	}
 	pin := wrongTries(1, 24*h, 1*s, 2*m, 5*m)
 	pin.NewLogins = 2
@@ -702,6 +704,9 @@ func (s *Settings) check() (warnings []string, err error) {
 		}
 	}
 
+	if s.PublicOrigin != "" && !settingOriginRE.MatchString(s.PublicOrigin) {
+		c.bad("public_origin", "must be https://host or https://host:port in lower case, nothing more; http only for localhost")
+	}
 	for i, o := range s.TrustedOrigins {
 		if !settingOriginRE.MatchString(o) {
 			c.bad(fmt.Sprintf("trusted_origins[%d]", i), "must be https://host or https://host:port in lower case, nothing more; http only for localhost")
@@ -735,6 +740,9 @@ func (s *Settings) checkMethods(c *settingsCheck) {
 	for _, t := range s.throttles() {
 		at := t.path + ".throttle."
 		c.oneOf(at+"final.action", t.Final.Action, "wait", "lock")
+		if t.LockAfter < 0 {
+			c.bad(at+"lock_after", "can't be negative")
+		}
 		if !slices.IsSorted(t.Delays) {
 			c.bad(at+"delays", "must be equal or growing")
 		}

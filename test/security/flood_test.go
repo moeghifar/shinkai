@@ -126,8 +126,9 @@ func TestGarbageFlood(t *testing.T) {
 	s.start("GOMAXPROCS=4")
 	owner, bad := s.client(), s.client()
 	want(t, "before", owner.password("ana@example.com", password), 200, "")
-	body := bad.firstBody("identifier_password", "ana@example.com", password)
-	body = bytes.Replace(body, []byte("ana@"), []byte("anb@"), 1) // the signature is checked, and wrong
+	signed := bad.firstBody("identifier_password", "ana@example.com", password)
+	body := bytes.Replace(signed, []byte("ana@"), []byte("anb@"), 1)
+	firstSigs.Store(string(body), firstSig(signed)) // the signature of the other body: it is checked, and wrong
 	want(t, "wrong signature", bad.send("POST", "/v1/login", body), 400, "LOGIN-VALIDATION")
 	var stop atomic.Bool
 	var n atomic.Int64

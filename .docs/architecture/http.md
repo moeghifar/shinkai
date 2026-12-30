@@ -34,12 +34,14 @@ Paths are shown as mounted with `sk.Mount(api.Group("/v1"))`. With Fiber you cho
 
 Every device has its own key pair (ECDSA P-256). The private key stays in WebCrypto, Secure Enclave or Android Keystore. Signatures use SHA-256 and are 64 bytes.
 
-| Call | Where | What is signed |
-|---|---|---|
-| `POST /v1/login` | field `device.signature` | 5 lines: `shinkai/v1/login`, `method`, `identifier` as sent (empty if none), `type`, `signed_at` |
-| every call with a ticket | header `Device-Signature` | 2 lines: the name of the call, such as `shinkai/v1/login/step`; the SHA-256 of the body exactly as sent, as base64url |
+Every call of a login carries the header `Device-Signature`: the signature over 2 lines.
 
-Lines are separated by one line feed, with none at the end. A recorded signature can't be used for another guess or another call.
+| Line | What |
+|---|---|
+| 1 | the name of the call: `shinkai/v1/login` for the first step, then `shinkai/v1/login/step`, `shinkai/v1/login/challenge`, `shinkai/v1/login/setup` |
+| 2 | the SHA-256 of the body exactly as sent, as base64url |
+
+Lines are separated by one line feed, with none at the end. The whole body is signed, so a recorded signature can't be used for another guess, another field or another call. The first step is checked with the key in its own body; every later call with the key of the first step. A first step is also refused when `device.signed_at` is more than `device_clock_skew` (5 minutes) away from the server, so a recorded one works only for that long, and only with exactly the same body.
 
 ## How tokens travel
 
@@ -54,6 +56,7 @@ Lines are separated by one line feed, with none at the end. A recorded signature
 ## Requests from other websites
 
 - `web` must send `Origin`, and it must be the own host or in `trusted_origins`.
+- The own host is `public_origin` if you set it, and nothing from the request then. Without it, it is the `Host` header, or `X-Forwarded-Host` from a trusted proxy. Set `public_origin` in production: then no header that a client or a careless proxy passes on can change what counts as "own".
 - `mobile` with an `Origin` or `Sec-Fetch-Site` header is refused. So a script in a web page can't call itself `mobile` and get the tokens in the body.
 - `RequireSession` checks the `Origin` for your own pages too, for everything except reading.
 

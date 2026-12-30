@@ -205,6 +205,7 @@ Both are sent as base64url without `=`: 86 and 87 characters. [examples/client](
 
 - [ ] `https` everywhere, page and API on the same address
 - [ ] the proxy is in `trusted_proxies`, and `trusted_origins` holds only your own addresses, or nothing
+- [ ] `public_origin` is the address people type, such as `https://id.example.com`
 - [ ] no token, ticket, password or code in storage, addresses, logs or error reports
 - [ ] the CSP header is on, and no scripts of others on the login page
 - [ ] your backend checks the session for every request, and the `Origin` for every change
