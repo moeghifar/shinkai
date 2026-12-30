@@ -17,6 +17,9 @@ import (
 // reads is the Store outside of transactions. Equal reads at the same time share one query, and found sessions may
 // stay in memory for a short time. Only plain reads are here: what counts, claims, locks or writes always runs alone.
 //
+// The order is always: memory, then the shared query, then the database. What is found in memory never pays for the
+// sharing, and when it runs out, everybody who asks waits for one query.
+//
 // Shared results are read-only for everybody.
 type reads struct {
 	writes

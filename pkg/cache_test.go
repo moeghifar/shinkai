@@ -467,7 +467,40 @@ func TestSessionCacheEnds(t *testing.T) {
 	e.is(alive(s), true) // rolled back
 }
 
+// Memory first, then the shared query: a miss of many asks once, and a hit does not start a shared query at all.
+func TestSessionCacheOrder(t *testing.T) {
+	h := rnd()
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		f := &readStore{on: hold(gate)}
+		r := newReads(f, CacheSettings{SessionTTL: Duration(time.Minute), SessionMax: 10})
+		defer r.sessions.StopAllGoroutines()
+		ask := func() {
+			if _, err := r.SessionByAccess(t.Context(), h, 1, 1); err != nil {
+				t.Error(err)
+			}
+		}
+		for range 50 {
+			go ask()
+		}
+		synctest.Wait()
+		close(gate)
+		synctest.Wait()
+		if n := f.n.Load(); n != 1 {
+			t.Errorf("%d queries for 50 misses at once, want 1", n)
+		}
+	})
+	_, r := cacheFixture()
+	ask := func() { _, _ = r.SessionByAccess(t.Context(), h, 1, 1) }
+	ask()
+	if n := testing.AllocsPerRun(100, ask); n > 5 { // a hit needs 1, a shared query 14
+		t.Errorf("a hit allocates %v times: does it go through the shared query?", n)
+	}
+}
+
 // Whoever adds a method to Store must decide here whether reads or writes has to know it.
+// The rule: a plain read that is called outside of a transaction goes through share. Alone are only writes, counts,
+// locks and reads that are called inside a transaction (Keys, HasAccounts, Devices).
 func TestReadsKnowEveryMethod(t *testing.T) {
 	alone := " LockKeys Keys InsertKey RewrapKey HasAccounts InsertAccount LockAccount VerifyIdentifier Rehash SetPIN SetLocked NoteLogin" +
 		" TouchDevice ForgetDevices Devices Count TakeBack CountBlocked ClearCounts InsertLogin LockLogin AdvanceLogin DeleteLogin SetSetupFactor" +
@@ -476,7 +509,7 @@ func TestReadsKnowEveryMethod(t *testing.T) {
 	known := " Tx AccountByIdentifier AccountByID Identity Login Factors Factor SessionByAccess TrimSessions PutSession EndSession EndSessions "
 	for m := range reflect.TypeFor[Store]().Methods() {
 		if !strings.Contains(alone+known, " "+m.Name+" ") {
-			t.Error("new method:", m.Name)
+			t.Error("new method:", m.Name, "- a plain read outside of a transaction must go through share, see above")
 		}
 	}
 }

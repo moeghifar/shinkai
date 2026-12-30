@@ -41,6 +41,23 @@ Effect with 256 connections and no pause:
 
 For random people it costs about 20% more processor time per check and brings nothing. It pays off when one person or one page asks several times at once, which is the normal case for a web app.
 
+### The rules for reads
+
+1. **A plain read outside a transaction shares its query.** A test fails when somebody adds a store method without deciding this.
+2. **Inside a transaction nothing is shared or cached.** There the answer must be the newest one, and it belongs to that transaction only.
+3. **The order is memory, then the shared query, then the database.** Not the other way round.
+
+| Session check, Go code only, without HTTP and database | Time |
+|---|---|
+| found in memory | 0.13 µs |
+| not in memory: starts a shared query | 1.6 µs |
+
+Memory comes first because a hit then skips the cost of sharing. The shared query comes second because it protects the database at the moment an entry runs out: everybody who asks then waits for one query.
+
+A cache does not help when every request is for a different person. Nothing is found in memory, and looking there first costs about 9% more processor time. A cache pays off when the same person comes back within its time.
+
+**When another read may get a cache:** it is asked for often, the same answer is asked for again within seconds, and an old answer does no harm for that long. Today only the session check meets this. Passwords, codes, wrong-try counters and running logins are never cached.
+
 ## Session cache
 
 `cache.session_ttl` keeps the answer of a session check in memory. **It is off by default.** With it, an ended session keeps working on *other* servers for up to that time.
