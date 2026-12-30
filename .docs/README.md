@@ -26,6 +26,11 @@ Login ways are combined in one config file: password, code by email or phone, OI
 | **[Logout](modules/logout/README.md)** | Ending a session | outline |
 | **[Account](modules/account/README.md)** | Go functions for accounts | outline |
 | **[Security review](review.md)** | Attacks and answers, what stays a risk, what was tested | final for login |
+| **[Standards](compliance.md)** | What of OWASP ASVS and NIST is followed, and what is open? Where are CSRF, XSS and PKCE? | checked 2026-12-30 |
+| **[Performance](performance.md)** | Why is it fast, what was measured, how far does it scale? | measured 2026-12-30 |
+| **[Features](features.md)** | What is built, partly built, not built? One line each | matches the code |
+| **[Shinkai and the others](comparison.md)** | Where is it ahead of other login projects, and what does it lack? | read 2026-12-30 |
+| **[Roadmap](roadmap.md)** | The checklist of everything that comes next, in order | plan |
 
 "Outline" means: the direction is agreed, and details are settled when that part is built, right after the login.
 
@@ -41,6 +46,7 @@ Files for tools:
 1. [Architecture](architecture/README.md): the idea and the [decisions with their reasons](architecture/README.md#decisions-and-reasons).
 2. [Login](modules/login/README.md), then the page of each method you use.
 3. [What stays a risk](review.md#what-stays-a-risk). No design is without holes; these are the ones we know.
+4. [Roadmap](roadmap.md): what is missing, and in which order it comes.
 
 ## What is proven, and what is not
 

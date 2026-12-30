@@ -127,6 +127,8 @@ Good to know:
 - [HTTP: requests, signatures, errors](.docs/architecture/http.md) and the [OpenAPI file](.docs/openapi.yaml)
 - [Login, step by step](.docs/modules/login/README.md)
 - [Security](.docs/architecture/security.md) and the [review with known risks](.docs/review.md)
+- [Standards followed and open gaps](.docs/compliance.md), [performance](.docs/performance.md)
+- [What is built](.docs/features.md), [what comes next](.docs/roadmap.md), and [Shinkai next to other projects](.docs/comparison.md)
 
 ## Security and licence
 
