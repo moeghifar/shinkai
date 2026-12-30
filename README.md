@@ -16,7 +16,7 @@ You say in one JSON file how people log in: password, code by message, PIN, auth
   <img src=".docs/images/session-light.png" alt="A sign-in page on Shinkai, and beside it every call to the server: an attempt to skip the second step is refused with 401">
 </picture>
 
-The page above is from Shinkai Web, a separate project with ready sign-in pages, an example session and an admin console. The engine itself has no pages.
+The page above is from [Shinkai Web](https://github.com/moeghifar/shinkai-web), a separate project with ready sign-in pages, an example session and an admin console. The engine itself has no pages.
 
 ## How it works
 

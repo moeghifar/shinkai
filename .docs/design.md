@@ -1,6 +1,6 @@
 # Design system
 
-Colours, type and rules for everything that carries the Shinkai name: pages, docs, slides. The logo files are in [logo](logo/README.md). Shinkai Web, a separate project, has the same rules as working code.
+Colours, type and rules for everything that carries the Shinkai name: pages, docs, slides. The logo files are in [logo](logo/README.md). [Shinkai Web](https://github.com/moeghifar/shinkai-web), a separate project, has the same rules as working code.
 
 **The idea.** A person signing in came for the app, not for this page. So the pages look like the ones everybody already knows, and the care goes into the details. Gold means one thing: *the one action that leads on*. Everything else stays quiet.
 
