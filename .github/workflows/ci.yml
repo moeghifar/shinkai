@@ -33,6 +33,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go mod verify
+      - name: More database connections, the tests start many servers at once
+        env:
+          DB: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$DB" psql -U postgres -c 'ALTER SYSTEM SET max_connections = 300'
+          docker restart "$DB"
+          timeout 60 sh -c 'until docker exec "$DB" pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race $(go list ./... | grep -v /test/)
