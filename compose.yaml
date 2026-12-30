@@ -1,5 +1,8 @@
-# Only for trying Shinkai on your own machine: one database user for everything, and no TLS.
-# SHINKAI_MASTER_KEY must be set, see README.md.
+# A complete demo on your own machine: the service, its database, a mail server and an authenticator. See README.md.
+# Not for the internet: fixed passwords, one database user for everything, made-up people only.
+#   http://localhost:8080  the login service
+#   http://localhost:8025  every mail it sends
+#   https://localhost:8026 a password manager that shows the authenticator codes. The browser warns once: own certificate
 name: shinkai
 
 x-shinkai: &shinkai
@@ -8,12 +11,16 @@ x-shinkai: &shinkai
   environment:
     APP_ENV: local
     LOG_FORMAT: text
-    SHINKAI_MASTER_KEY: ${SHINKAI_MASTER_KEY:?make one with openssl rand -base64 32 and keep it, see README.md}
+    SHINKAI_MASTER_KEY: ${SHINKAI_MASTER_KEY:?make one with openssl rand -base64 32 and keep it in .env, see README.md}
     SHINKAI_CONFIG: /etc/shinkai/shinkai.json
     DB_DSN: postgres://postgres:local-only@db:5432/shinkai?sslmode=disable
     SHINKAI_DB_INSECURE: "true" # the network below never leaves this machine
+    SHINKAI_SMTP_USER: demo
+    SHINKAI_SMTP_PASSWORD: local-only
+    SSL_CERT_FILE: /certs/cert.pem # trusts only the certificate made below
   volumes:
-    - ./shinkai.example.json:/etc/shinkai/shinkai.json:ro
+    - ./examples/demo/shinkai.json:/etc/shinkai/shinkai.json:ro
+    - certs:/certs:ro
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -33,6 +40,47 @@ services:
       timeout: 5s
       retries: 30
 
+  certs: # Shinkai sends mail only over TLS and the authenticator needs https, so both get a certificate made here
+    image: vaultwarden/server:1.38.0@sha256:56a42f2a8c00a9cdc4ba9e4bcbbe752799d2fa602544b380aa487ca1013ff950 # only for its openssl
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        test -s /certs/cert.pem ||
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650
+        -subj /CN=mail -addext subjectAltName=DNS:mail,DNS:localhost -keyout /certs/key.pem -out /certs/cert.pem
+    volumes:
+      - certs:/certs
+
+  mail: # keeps every mail and sends none on
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    environment:
+      MP_SMTP_TLS_CERT: /certs/cert.pem
+      MP_SMTP_TLS_KEY: /certs/key.pem
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+    volumes:
+      - certs:/certs:ro
+    ports:
+      - "127.0.0.1:8025:8025"
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+
+  authenticator: # Vaultwarden; an authenticator app on your phone works as well
+    image: vaultwarden/server:1.38.0@sha256:56a42f2a8c00a9cdc4ba9e4bcbbe752799d2fa602544b380aa487ca1013ff950
+    environment:
+      SIGNUPS_ALLOWED: "true"
+      DOMAIN: https://localhost:8026
+      ROCKET_TLS: '{certs="/certs/cert.pem",key="/certs/key.pem"}'
+    volumes:
+      - authenticator:/data
+      - certs:/certs:ro
+    ports:
+      - "127.0.0.1:8026:80"
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+
   migrate:
     <<: *shinkai
     command: ["db", "up"]
@@ -41,6 +89,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      certs:
+        condition: service_completed_successfully
 
   shinkai:
     <<: *shinkai
@@ -50,6 +100,10 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      mail:
+        condition: service_healthy
 
 volumes:
   db:
+  certs:
+  authenticator:

@@ -41,7 +41,7 @@ The whole API is six calls: start, step, send a code, set up an authenticator, l
 | **Strangers can't learn who has an account** | Known and unknown addresses get the same answer, after the same minimum time |
 | **A stolen database says little** | Emails and phones are encrypted, password hashes too. Session tokens are stored only as hashes, codes by message not at all |
 | **The config decides, not the code** | Methods, order, limits, waiting times and texts are settings. Settings weaker than NIST or OWASP advise give a warning at start |
-| **It says what it can't do** | Known [risks](.docs/review.md#what-stays-a-risk), [gaps to the standards](.docs/compliance.md) and [what other projects do better](.docs/comparison.md#what-shinkai-lacks) are written down |
+| **It says what it can't do** | Known [risks](.docs/review.md#what-stays-a-risk) and [gaps to the standards](.docs/compliance.md) are written down |
 
 ## Measured
 
@@ -77,33 +77,50 @@ How it was measured, and what it does not say: [performance](.docs/performance.m
 | Authenticator app and recovery codes | works |
 | Checking who is signed in | works |
 | Create, find, verify and unlock accounts, reset PIN and MFA | works from Go; create, verify and unlock also from the command line |
-| Refresh and logout | next |
+| Refresh and logout | next, see the [checklist](.docs/next-release.md) |
 | Forgotten password, account control | after that |
-| Passkey, Google and other OIDC providers, Bun | later, see the [roadmap](.docs/roadmap.md) |
+| Passkey, Google and other OIDC providers, Bun | later |
 
 If your config asks for something that isn't built, Shinkai refuses to start. The tests and their results are in the [review](.docs/review.md#tests).
 
 ## Try it with Docker
 
-You need Docker and Go.
+You need Docker and Go. This starts everything a login needs, on your own machine only:
+
+| Address | What |
+|---|---|
+| <http://localhost:8080> | the login service |
+| <http://localhost:8025> | the mailbox: every mail Shinkai sends, codes too ([Mailpit](https://github.com/axllent/mailpit)) |
+| <https://localhost:8026> | an authenticator ([Vaultwarden](https://github.com/dani-garcia/vaultwarden)). The browser warns once, because the certificate is made on your machine. An authenticator app on your phone works as well |
+| no port | PostgreSQL 18 |
 
 ```sh
-export SHINKAI_MASTER_KEY=$(openssl rand -base64 32)   # keep it: the database is useless without it
-docker compose up -d --build
+# Once. Compose reads .env by itself. Keep the key: the database is useless without it.
+echo "SHINKAI_MASTER_KEY=$(openssl rand -base64 32)" >> .env
+docker compose up -d --build --wait
 
 # A person to log in with. The password has at least 15 characters and comes on stdin.
 echo 'kopi hitam tanpa gula' | docker compose run --rm -T shinkai \
   account create --data '{"email":"budi@example.com"}' --verified email
+```
 
-# Log in like a mobile app
+**First login**, like a mobile app: password, a new PIN, then an authenticator.
+
+```sh
 go run ./examples/client -identifier budi@example.com
 ```
 
-[shinkai.example.json](shinkai.example.json) asks for a password, a PIN and an authenticator app. So the first login lets you choose a PIN and shows a secret for the app.
+When it shows a secret, open the authenticator, create an account there with any address, and add a new login item with the secret as its authenticator key. The item then shows the 6 digits that the client asks for. The mailbox now has two notices: a PIN was set, a second step was added.
 
-`docker compose down -v` removes everything again.
+**Second login**, without the password: a code by email, then the authenticator. A code of the authenticator works once, so wait for the next one.
 
-The compose file is only for your own machine.
+```sh
+go run ./examples/client -identifier budi@example.com -method email_otp
+```
+
+The steps come from [examples/demo/shinkai.json](examples/demo/shinkai.json). Change it, run `docker compose restart shinkai`, and the same client follows the new steps.
+
+`docker compose down -v` removes everything again. For a sign-in page in the browser, see [Shinkai Web](https://github.com/moeghifar/shinkai-web).
 
 ## Use it as a package
 
@@ -180,15 +197,13 @@ Good to know:
 
 ## Documentation
 
-- [Overview](.docs/README.md)
-- [Architecture and decisions](.docs/architecture/README.md)
-- [Configuration](.docs/architecture/configuration.md)
-- [HTTP: requests, signatures, errors](.docs/architecture/http.md) and the [OpenAPI file](.docs/openapi.yaml)
-- [Login, step by step](.docs/modules/login/README.md)
-- [Security](.docs/architecture/security.md) and the [review with known risks](.docs/review.md)
-- [Standards followed and open gaps](.docs/compliance.md), [performance](.docs/performance.md)
-- [Using the API](.docs/usage.md) and [recorded logins](.docs/flows.md); for browsers the [frontend guide](https://github.com/moeghifar/shinkai-web/blob/main/docs/frontend.md) in Shinkai Web
-- [What is built](.docs/features.md), [what comes next](.docs/roadmap.md), and [Shinkai next to other projects](.docs/comparison.md)
+The [overview](.docs/README.md) lists every page. The shortest way in:
+
+- [Implementation](.docs/implementation.md): from nothing to a protected page
+- [Architecture](.docs/architecture/README.md) and [configuration](.docs/architecture/configuration.md)
+- [Using the API](.docs/usage.md) and the [OpenAPI file](.docs/openapi.yaml)
+- [Security](.docs/architecture/security.md), [known risks](.docs/review.md#what-stays-a-risk) and [performance](.docs/performance.md)
+- [What is built](.docs/features.md) and the [next release](.docs/next-release.md)
 
 ## Security and licence
 

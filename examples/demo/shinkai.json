@@ -1,0 +1,32 @@
+{
+  "service_name": "Tokoku",
+  "login": {
+    "options": [
+      { "steps": ["identifier_password", "pin"], "mfa": "required" },
+      { "steps": ["email_otp"], "mfa": "required" }
+    ]
+  },
+  "mfa": {
+    "mode": "optional",
+    "methods": ["mfa_authenticator"],
+    "confirm": "login"
+  },
+  "methods": {
+    "pin": {},
+    "email_otp": {},
+    "mfa_authenticator": {},
+    "recovery_codes": {}
+  },
+  "delivery": {
+    "email": {
+      "type": "smtp",
+      "from": "Tokoku <no-reply@tokoku.example>",
+      "host": "mail",
+      "port": 1025,
+      "tls": "starttls",
+      "user_env": "SHINKAI_SMTP_USER",
+      "password_env": "SHINKAI_SMTP_PASSWORD"
+    }
+  },
+  "notices": { "help": "https://tokoku.example/help" }
+}
