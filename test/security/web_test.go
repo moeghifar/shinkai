@@ -350,8 +350,12 @@ func TestVerbsHeadersCompression(t *testing.T) {
 	many := strings.Repeat("a: b\r\n", 1300)
 	st, _ := s.raw("GET /v1/login/options HTTP/1.1\r\nHost: x\r\n" + many + "\r\n")
 	t.Logf("1300 headers: %v", st)
-	big := s.client().send("POST", "/v1/login", bytes.Repeat([]byte(" "), 1<<20))
-	t.Logf("1 MiB body: %v", big)
+	// raw: the server may close the connection before it has read all of it
+	st, _ = s.raw("POST /v1/login HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 1048576\r\n\r\n" + strings.Repeat(" ", 1<<20))
+	t.Logf("1 MiB body: %v", st)
+	if slices.ContainsFunc(st, func(l string) bool { return strings.HasPrefix(l, "HTTP/1.1 2") }) {
+		t.Errorf("1 MiB body was accepted: %v", st)
+	}
 	want(t, "alive afterwards", s.client().password("ana@example.com", password), 200, "")
 }
 

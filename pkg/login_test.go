@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -507,9 +506,17 @@ func TestPasswordThrottle(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		if !maps.Equal(got, map[string]int{shinkai.CodeInvalid: 10, shinkai.CodeRateLimited: 30}) {
+		// On a slow machine some find no free processor: LOGIN-BUSY, and that try doesn't count. In the end exactly 10 were checked.
+		checked := got[shinkai.CodeInvalid]
+		if checked > 10 || checked+got[shinkai.CodeBusy]+got[shinkai.CodeRateLimited] != 40 {
 			t.Fatal(address, got)
 		}
+		for ; checked < 10; checked++ {
+			_, err := r.start(newDevice(), "identifier_password", address, "salah salah salah")
+			want(t, err, shinkai.CodeInvalid)
+		}
+		_, err := r.start(newDevice(), "identifier_password", address, "salah salah salah")
+		want(t, err, shinkai.CodeRateLimited)
 	}
 	_, err := r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword)
 	want(t, err, shinkai.CodeRateLimited) // also the right one

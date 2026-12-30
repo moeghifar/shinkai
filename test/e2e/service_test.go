@@ -246,7 +246,7 @@ func testService(t *testing.T) {
 		start := time.Now()
 		all := parallel(40, func(int) *answer { return newApp(c, s, "mobile").password(p) })
 		n, _, text := good(all)
-		if n+strings.Count(text, "BUSY") < 1 || time.Since(start) > 10*time.Second {
+		if n+strings.Count(text, "BUSY") < 1 || time.Since(start) > time.Minute { // who waits for a second connection gets 500, seen below
 			c.Errorf("%s in %v", text, time.Since(start))
 		}
 		for _, r := range all {

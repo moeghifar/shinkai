@@ -13,6 +13,8 @@ func testPIN(t *testing.T) {
 	steps := []string{"identifier_password", "pin"}
 
 	check(t, "the ladder: 12 wrong PINs, then 24 hours; the session and a known device go on", "pin-and-mfa 1, pin-and-mfa 2, login 5", func(c *C) {
+		// 3 seconds, so that the right PIN arrives during the wait on a slow machine too
+		s := d.serve(c.T, `{"login":{"options":[{"steps":["identifier_password","pin"]}]},"methods":{"pin":{"throttle":{"delays":["3s","3s","3s"]}}}}`)
 		p := d.create(c)
 		mine := newApp(c, s, "mobile")
 		session := mine.enrol(p, mine.password(p))
@@ -29,10 +31,10 @@ func testPIN(t *testing.T) {
 					break
 				}
 				c.want(what, thief.step("pin", wrong(p.pin)), 401, "PIN-INVALID")
-				if r := c.want("the right PIN during the wait", thief.step("pin", p.pin), 429, "PIN-RATE-LIMITED"); r.retry() != 1 {
-					c.Errorf("%s: wait %d s, want 1", what, r.retry())
+				if r := c.want("the right PIN during the wait", thief.step("pin", p.pin), 429, "PIN-RATE-LIMITED"); r.retry() < 1 || r.retry() > 3 {
+					c.Errorf("%s: wait %d s, want 1 to 3", what, r.retry())
 				}
-				time.Sleep(1050 * time.Millisecond)
+				time.Sleep(3050 * time.Millisecond)
 			}
 		}
 		thief := newApp(c, s, "web")
