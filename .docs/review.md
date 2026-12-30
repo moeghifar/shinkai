@@ -77,6 +77,7 @@ The tests are in the repository and need only Go and a PostgreSQL 18 in `SHINKAI
 - real mail, SMS and WhatsApp providers, real browsers and phones, a real proxy in front
 - codes by phone in the security test (the end-to-end test has them)
 - answer times over a real network, a database on another machine
+- a tiny lean in the answer time when 7 logins arrive at once: about 0.06 ms of 500 ms between a known and an unknown address, in the same direction in every run, but within chance in each (120 samples, z about 1). Seeing it would take on the order of a thousand rounds against one address, and wrong tries are locked after 100
 - everything that isn't built: OIDC, passkey, device lock, refresh, logout, Bun
 
 **Must be done when these are built**

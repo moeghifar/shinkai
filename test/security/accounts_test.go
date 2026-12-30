@@ -407,8 +407,7 @@ func TestTimingThroughTheQueue(t *testing.T) {
 	s.person("known00@example.com")
 	s.create("bcrypt0@example.com", shinkai.WithVerified("email"), shinkai.WithPasswordHash(string(h)))
 	s.start("GOMAXPROCS=2")
-	all := []string{"unknown@example.com", "known00@example.com", "bcrypt0@example.com"}
-	got := times(all, 30, 1, func(e string) answer {
+	ask := func(e string) answer {
 		s.exec(`DELETE FROM shinkai_attempts`)
 		ip := nextIP()
 		var last answer
@@ -424,10 +423,13 @@ func TestTimingThroughTheQueue(t *testing.T) {
 			}
 		}
 		return last
-	})
-	report(t, all[0], got)
-	delete(got, all[2])
-	if worst := report(t, all[0], got); worst > 0.12 {
+	}
+	// The control: this test does see a difference where there is one.
+	if seen := report(t, "unknown@example.com", times([]string{"unknown@example.com", "bcrypt0@example.com"}, 20, 1, ask)); seen < 0.4 {
+		t.Errorf("control: the imported form is not seen (%.2f), so this test proves nothing", seen)
+	}
+	// By chance the result moves by 1/sqrt(6n): 0.037 for 120. So 0.12 is no chance, and 30 would be too few.
+	if worst := report(t, "unknown@example.com", times([]string{"unknown@example.com", "known00@example.com"}, 120, 1, ask)); worst > 0.12 {
 		t.Errorf("FINDING 7 requests at once from one IP show the account (AUC %.2f away from 0.5)", worst)
 	}
 }
