@@ -10,6 +10,6 @@ The name comes from the strongest barrier technique in the manga Kekkaishi; the 
 | `shinkai-mark-mono-black.svg`, `shinkai-mark-mono-white.svg` | one colour |
 | `favicon.svg` | browser tab |
 
-Colours: ink `#15132B`, accent `#5B4BFF`; on dark `#F2F1FF` and `#9488FF`.
+Colours: ink `#1D1810` with gold `#A86A00` on light; `#FBF4E4` with gold `#FFB92E` on dark. The browser tab uses ink on `#FFB92E` in both.
 
 The letters are drawn as paths, so no font is needed. The mark is made of filled shapes; the letters are strokes, so expand them before print.

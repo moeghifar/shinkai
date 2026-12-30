@@ -116,6 +116,23 @@ func (s *Shinkai) newAccount(ctx context.Context, id uuid.UUID, values map[strin
 	return n, nil
 }
 
+// Find returns the account with this proven email, phone or username, written in full. Its error tells whether an
+// address has an account: only for your own staff, never for a public page.
+func (a *Accounts) Find(ctx context.Context, identifier string) (uuid.UUID, error) {
+	field, clean, ok := a.s.id.resolve(identifier)
+	if !ok {
+		return uuid.Nil, fail(CodeAccountMissing, errors.New("fits no identifier"))
+	}
+	acc, err := a.s.store.AccountByIdentifier(ctx, field, a.s.lookup(field, clean), nil)
+	switch {
+	case errors.Is(err, ErrNoRow):
+		return uuid.Nil, fail(CodeAccountMissing, err)
+	case err != nil:
+		return uuid.Nil, fail(CodeAccountFailed, err)
+	}
+	return acc.ID, nil
+}
+
 // Verify marks an identifier as proven. ErrTaken: another account has proven the same value first.
 func (a *Accounts) Verify(ctx context.Context, id uuid.UUID, field string) error {
 	return a.change(ctx, id, "verify", func(tx Store) error { return tx.VerifyIdentifier(ctx, id, field) })

@@ -55,7 +55,8 @@ Done when: a person stays signed in for 7 days, can sign out for real, and a sto
 
 ## Phase 2: help a person
 
-- [ ] **Account control** in Go and as commands: `Find`, `Get`, `SetPassword`, `Suspend`, `Activate`, `Close`, `end-sessions`, `reset-pin`, `reset-mfa`
+- [x] `Accounts.Find`: the account of a proven email, phone or username, in Go
+- [ ] **Account control** in Go and as commands: `Get`, `SetPassword`, `Suspend`, `Activate`, `Close`, `end-sessions`, `reset-pin`, `reset-mfa`
   - [ ] every change ends sessions and running logins, also when it races with a login, step or refresh
   - [ ] addresses and passwords come from stdin, never from a flag
   - [ ] after closing, no readable value of the person is left in any table

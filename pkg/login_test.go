@@ -642,3 +642,26 @@ func TestUsernameLogin(t *testing.T) {
 		t.Fatal("the same username twice:", err)
 	}
 }
+
+func TestFind(t *testing.T) {
+	r := newRig(t, `{}`)
+	ctx := t.Context()
+	id, err := r.sk.Account.Create(ctx, map[string]any{"email": "ani@example.com"}, shinkai.WithPassword(goodPassword))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.sk.Account.Find(ctx, "ani@example.com"); !shinkai.IsCode(err, shinkai.CodeAccountMissing) {
+		t.Error("found by an address that is not proven:", err)
+	}
+	if err := r.sk.Account.Verify(ctx, id, "email"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.sk.Account.Find(ctx, " Ani@Example.com "); err != nil || got != id {
+		t.Error(got, err)
+	}
+	for _, x := range []string{"", "ani", "budi@example.com", "ani@example"} {
+		if got, err := r.sk.Account.Find(ctx, x); !shinkai.IsCode(err, shinkai.CodeAccountMissing) || got != uuid.Nil {
+			t.Errorf("%q: %v %v", x, got, err)
+		}
+	}
+}

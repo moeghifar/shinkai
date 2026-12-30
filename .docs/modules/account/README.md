@@ -1,6 +1,6 @@
 # Module: account
 
-> Outline, except the functions marked "login". They are built with the login.
+> Outline, except the functions marked "login" or "built". Those work.
 
 Go functions for your own signup page, admin page or command. There are no HTTP calls for them.
 
@@ -13,7 +13,8 @@ Go functions for your own signup page, admin page or command. There are no HTTP 
 | `Unlock` | ends the blocks after wrong tries | login |
 | `ResetPIN` | removes the PIN; the next login asks for a new one if the option needs it | login |
 | `ResetMFA` | removes all MFA methods and recovery codes | login |
-| `Get`, `Find` | reads a person by id, or by their full email or phone | later |
+| `Find` | the account id for a proven email, phone or username, written in full | built |
+| `Get` | reads a person by id | later |
 | `Update` | changes values, checked against your schema | later |
 | `SetPassword` | sets a new one without asking for the old | later |
 | `CheckPassword`, `ChangePassword` | checks the old password first, with the same limits as a login | later |
