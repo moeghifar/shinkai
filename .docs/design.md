@@ -1,31 +1,32 @@
 # Design system
 
-Colours, type and rules for everything that carries the Shinkai name: pages, docs, slides. The logo files are in [logo](logo/README.md).
+Colours, type and rules for everything that carries the Shinkai name: pages, docs, slides. The logo files are in [logo](logo/README.md). Shinkai UI, a separate project, has the same rules as working code.
 
-**The idea.** The logo is a barrier that turns around something it guards. So gold means exactly one thing: *the guarded core, or the one action that leads there*. Everything else stays quiet.
+**The idea.** A person signing in came for the app, not for this page. So the pages look like the ones everybody already knows, and the care goes into the details. Gold means one thing: *the one action that leads on*. Everything else stays quiet.
 
 - [Colours](#colours)
 - [What goes with what](#what-goes-with-what)
 - [Type](#type)
-- [Space, corners, movement](#space-corners-movement)
+- [Space, corners, depth, movement](#space-corners-depth-movement)
+- [Rules for pages](#rules-for-pages)
 - [Copy this](#copy-this)
 
 ## Colours
 
-Light and dark follow the system of the reader. Each name has one value for each.
+Light and dark follow the system of the reader. The greys lean towards the gold.
 
 | Name | Light | Dark | For |
 |---|---|---|---|
-| ground | `#EDF0F5` | `#10141F` | the page: morning mist, night sky |
-| surface | `#FFFFFF` | `#1A2030` | inputs, and panels that lie on the page |
+| ground | `#F4F2ED` | `#141210` | the page |
+| surface | `#FFFFFF` | `#221F19` | panels, dialogs, buttons |
+| sunken | `#F1EEE7` | `#2A2620` | quiet areas inside a panel |
 | ink | `#1D1810` | `#FBF4E4` | text, the blades of the logo |
-| quiet | `#5A5548` | `#B5B0A3` | hints, second lines |
-| line | `#868B96` | `#6E7687` | borders of inputs |
-| gold | `#A86A00` | `#FFB92E` | the core of the logo, marks, large numbers |
-| glow | `#FFB92E` | `#FFB92E` | the main button, always with dark ink `#1D1810` on it |
-| indigo | `#2F4B7C` | `#A9BFEC` | links and the focus ring |
-| bad | `#A3211B` | `#FF9A8F` | errors, blocked |
-| good | `#1C6B40` | `#7ED9A4` | allowed, done |
+| ink-2 | `#5C5546` | `#B8B09F` | hints, second lines |
+| field-line | `#8A8272` | `#857D6C` | borders of inputs |
+| gold | `#A86A00` | `#FFB92E` | the core of the logo, the main button, the focus ring |
+| gold-text | `#8A5600` | `#FFB92E` | links |
+| red | `#B3261E` | `#FF9B8C` | errors, blocked, dangerous actions |
+| green | `#17603C` | `#86D6A6` | done, in order |
 
 ## What goes with what
 
@@ -33,66 +34,72 @@ Contrast, calculated with the WCAG 2 formula. Text needs 4.5, large text and sha
 
 | Text or shape | on ground, light / dark | on surface, light / dark | Use |
 |---|---|---|---|
-| ink | 15.4 / 16.8 | 17.6 / 14.8 | all text |
-| quiet | 6.5 / 8.5 | 7.4 / 7.5 | small text too |
-| indigo | 7.6 / 9.9 | 8.7 / 8.8 | small text too |
-| bad | 6.6 / 9.0 | 7.5 / 7.9 | small text too |
-| good | 5.7 / 10.8 | 6.5 / 9.5 | small text too |
-| **gold** | **3.9** / 10.7 | **4.4** / 9.5 | **on light only shapes and text from 24 px** |
-| line | 3.0 / 4.0 | 3.4 / 3.6 | borders only |
-| dark ink on glow | 10.3 | 10.3 | the main button |
+| ink | 15.8 / 17.1 | 17.6 / 15.0 | all text |
+| ink-2 | 6.6 / 8.7 | 7.4 / 7.6 | small text too |
+| gold-text | 5.5 / 10.9 | 6.2 / 9.6 | small text too |
+| red | 5.8 / 9.2 | 6.5 / 8.1 | small text too |
+| green | 6.8 / 10.8 | 7.6 / 9.5 | small text too |
+| **gold** | **4.0** / 10.9 | **4.4** / 9.6 | **on light only shapes and large text** |
+| field-line | 3.4 / 4.6 | 3.8 / 4.0 | borders only |
 
-- **One gold button on a page.** Every other button has a border and no fill.
-- White text on gold is not allowed: too weak.
+- **One gold button on a page.** On light it has white text, on dark the dark ink. White on flat `#A86A00` is 4.4, a little too weak, so the button gets darker towards its foot, where the label stands.
+- **Red only for danger.** A dangerous button looks dangerous and asks first.
 - Colour never speaks alone. An error also has words, a state also has its name.
-- Gold on light looks brown in small sizes. That is why the button and the browser tab use glow with dark ink in both themes.
 
 ## Type
 
-Two typefaces of one Japanese family, [M PLUS](https://mplusfonts.github.io/), free under the SIL Open Font License. Its even strokes and open corners sit well next to the drawn letters of the logo. Host the files yourself: a login page loads nothing from others.
-
 | Role | Typeface | Size / line | Weight |
 |---|---|---|---|
-| title | M PLUS 2 | 40 / 44 px, 32 / 36 on phones | 700 |
-| heading | M PLUS 2 | 24 / 32 | 700 |
-| text | M PLUS 2 | 17 / 28 | 400 |
-| label, button | M PLUS 2 | 16 / 24 | 600 |
-| hint | M PLUS 2 | 15 / 24 | 400 |
-| codes, PINs, ids | M PLUS 1 Code | 17 / 28; for typing a code 28 / 40 | 500 |
+| title | Instrument Sans | 28 / 34 px | 650 |
+| heading | Instrument Sans | 19 / 26 | 650 |
+| text, button | Instrument Sans | 15 / 22, button 15 / 20 | 400, 600 |
+| label | Instrument Sans | 14 / 20 | 550 |
+| hint | Instrument Sans | 13 / 18 | 400 |
+| codes, keys, paths | JetBrains Mono | as the text beside it | 400 |
 
-- Left aligned, at most 65 characters in a line.
+Both are free under the SIL Open Font License. Host the files yourself: a login page loads nothing from others.
+
 - Sentence case everywhere: "Send again", not "SEND AGAIN" or "Send Again".
-- The code face is only for what a person compares or types character by character. Not for labels.
-- If the font can't load: `system-ui, sans-serif` and `ui-monospace, monospace`.
+- The code face is only for what a person compares or types character by character.
+- Numbers that change stand in columns: `font-variant-numeric: tabular-nums`.
 
-## Space, corners, movement
+## Space, corners, depth, movement
 
-- **Space** in steps of 4: 4, 8, 12, 16, 24, 32, 48, 72, 104. Within a group 8 to 12, between groups 32 or more.
-- **Corners:** 4 px on inputs and buttons, 0 on panels. The logo is the only round thing, so it stands out.
-- **No shadows.** Ground and surface are enough to show what lies on what.
+- **Space** in steps of 4. Little inside a group, much between groups.
+- **Corners:** 10 px on inputs and buttons, more on panels.
+- **Depth:** a panel lies on the page with a thin border and one soft shadow. Nothing else floats.
 - **Touch targets** at least 44 px high.
-- **Movement** answers an action. The logo turns once for each accepted login step, 500 ms. Nothing moves by itself, and nothing moves for people who ask for less movement.
+- **Movement** only answers an action, and is off for people who ask for less.
+
+## Rules for pages
+
+- **The name of the app leads.** Shinkai is named once, small, at the foot.
+- **Say who and where:** the email with "Not you?", and which step this is. Show a total only if it is known.
+- **Nothing jumps.** The title and the first field stay in the same place in every step.
+- **Errors stand at their field**, and waiting is visible on the button that was pressed.
+- **On a phone** the authenticator app opens from the page. Nobody can scan their own screen.
+- **Never show** a control that does nothing, or a state that isn't true.
 
 ## Copy this
 
 ```css
 :root {
   color-scheme: light dark;
-  --ground:  light-dark(#EDF0F5, #10141F);
-  --surface: light-dark(#FFFFFF, #1A2030);
-  --ink:     light-dark(#1D1810, #FBF4E4);
-  --quiet:   light-dark(#5A5548, #B5B0A3);
-  --line:    light-dark(#868B96, #6E7687);
-  --gold:    light-dark(#A86A00, #FFB92E);
-  --indigo:  light-dark(#2F4B7C, #A9BFEC);
-  --bad:     light-dark(#A3211B, #FF9A8F);
-  --good:    light-dark(#1C6B40, #7ED9A4);
-  --glow: #FFB92E;
-  --on-glow: #1D1810;
+  --ground:     light-dark(#F4F2ED, #141210);
+  --surface:    light-dark(#FFFFFF, #221F19);
+  --sunken:     light-dark(#F1EEE7, #2A2620);
+  --ink:        light-dark(#1D1810, #FBF4E4);
+  --ink-2:      light-dark(#5C5546, #B8B09F);
+  --field-line: light-dark(#8A8272, #857D6C);
+  --gold:       light-dark(#A86A00, #FFB92E);
+  --gold-text:  light-dark(#8A5600, #FFB92E);
+  --on-gold:    light-dark(#FFFFFF, #1D1810);
+  --red:        light-dark(#B3261E, #FF9B8C);
+  --green:      light-dark(#17603C, #86D6A6);
 
-  --text: "M PLUS 2", system-ui, sans-serif;
-  --code: "M PLUS 1 Code", ui-monospace, monospace;
+  --sans: "Instrument Sans", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
 }
 ```
 
-To force one theme, set `color-scheme: light` or `dark` on the root element.
+To force one theme, set `color-scheme: light` or `dark` on the root element. `light-dark()` takes colours only: for a shadow, put it around the colour, not around the whole shadow.
