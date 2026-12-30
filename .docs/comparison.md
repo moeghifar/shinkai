@@ -67,7 +67,7 @@ Where Shinkai is ahead of other login projects, and what it lacks. Read this bef
 | being an OIDC or OAuth provider for other apps | [Ory Hydra](https://github.com/ory/hydra) in front, Shinkai as its login and consent app (planned) |
 | SAML, Active Directory, LDAP | Keycloak, Authentik |
 | organisations and many tenants in one installation | Zitadel, Keycloak, Logto |
-| pages inside the engine | Shinkai UI, a separate project: sign-in pages and a small admin console for people and config. For a full admin console: Keycloak, Zitadel, Authentik, Logto |
+| pages inside the engine | Shinkai Web, a separate project: sign-in pages and a small admin console for people and config. For a full admin console: Keycloak, Zitadel, Authentik, Logto |
 
 Shinkai stays small so that you can read it, change it and control every rule. That is the point of it.
 
