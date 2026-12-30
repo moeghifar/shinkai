@@ -1,6 +1,6 @@
 # Security review
 
-The login was attacked on paper from every position: nothing, only the email, the password, the mailbox, an unlocked phone, a copy of the database, or an own account. Several rounds were done by AI agents that did not know the earlier findings, and compared with OWASP ASVS 5.0, NIST SP 800-63B-4, RFC 9700, RFC 9207 and WebAuthn Level 3. In total 54 weak spots were found, and a last reading of these pages found 20 more gaps and mistakes. Most are fixed in this design. The rest is listed under [What stays a risk](#what-stays-a-risk).
+The login was attacked on paper from every position: nothing, only the email, the password, the mailbox, an unlocked phone, a copy of the database, or an own account. Several rounds were done without knowing the earlier findings, and compared with OWASP ASVS 5.0, NIST SP 800-63B-4, RFC 9700, RFC 9207 and WebAuthn Level 3. In total 54 weak spots were found, and a last reading of these pages found 20 more gaps and mistakes. Most are fixed in this design. The rest is listed under [What stays a risk](#what-stays-a-risk).
 
 **This doesn't replace a test by someone outside.** That is still needed before going live.
 
@@ -96,7 +96,7 @@ The tests are in the repository and need only Go and a PostgreSQL 18 in `SHINKAI
 | codes by email | handed to the mail server after 7 ms; 541 a second in a burst |
 | memory | 28 MiB at the start, 48 MiB after 8 minutes of steady work, 275 MiB with 4,096 open connections |
 
-A test by someone outside before going live is still needed. Reviews by AI agents don't replace it.
+A test by someone outside before going live is still needed. Reviews from inside the project don't replace it.
 
 ## The first review
 
