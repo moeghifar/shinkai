@@ -11,6 +11,8 @@ The login was attacked on paper from every position: nothing, only the email, th
 
 ## Attack by attack
 
+OIDC isn't built yet: its answers here are the plan.
+
 | Attack | Answer |
 |---|---|
 | Guess a password | 10 tries, then blocks, and a lock after 100 in a row; counted before the check, over all servers |
@@ -20,19 +22,19 @@ The login was attacked on paper from every position: nothing, only the email, th
 | Skip a step, or change their order | the server computes what is next; the client can't send it |
 | Use a stolen ticket | useless without the device key, dead after one step |
 | Change or replay a recorded request | the device signs the whole body of every call; a first step is also refused after 5 minutes |
-| Log someone in to the attacker's account | Origin check, `state`, and the device key of the start is needed at the end |
-| Swap OIDC codes or providers | PKCE, `nonce`, exact `iss` and `aud`, own redirect address per provider |
-| Take over by email at OIDC | only verified emails, own MFA and a code by email; one link per provider and account |
-| Trick the server into calling other addresses | provider, SMTP and API addresses come only from the config; `https`, no redirects |
+| Log someone in to the attacker's account | Origin check, and the device key of the start is needed at the end. With OIDC also `state` |
+| Swap OIDC codes or providers | planned: PKCE, `nonce`, exact `iss` and `aud`, own redirect address per provider |
+| Take over by email at OIDC | planned: only verified emails, own MFA and a code by email; one link per provider and account |
+| Trick the server into calling other addresses | SMTP and API addresses come only from the config; TLS always, no redirects |
 | Overload with hashing | limited places and waiting time; limits before hashing |
-| Fill the tables | limits per IP and minute, at most two sending rows per address, deleted after 1 day, logins deleted after at most 1 hour, counts of wrong tries after `reset_after` |
+| Fill the tables | limits per IP and minute, at most two sending rows per address, deleted after 1 day; logins end after at most 1 hour; counts of wrong tries end after `reset_after`. The clean-up runs every hour. A lock stays until `Unlock` |
 | Mail bombing | codes: one sending place per address, waits up to 1 hour, at most 28 mails a day from strangers. Notices: one an hour and 10 a day for each kind, only to the account's own address, only after a correct first step |
 | Put own text into our mails | nothing typed by a person is in a mail; no link is built from the request; line breaks in headers are refused |
 | Hide a notice by causing many others | each notice has its own limit; too many are delayed, not dropped |
 | Steal the database | personal data, secrets and hashes are encrypted; tokens are hashes; of codes there is nothing |
 | Swap encrypted values in the database | bound to table, field and account |
 | Read logs | no passwords, PINs, codes, tokens or personal data |
-| Keep a session after a password change | `session_version` ends all sessions and running logins; with the session cache, on other servers within `cache.session_ttl` |
+| Keep a session after a password change | `session_version` ends all sessions, `login_version` all running logins. The reset of PIN or MFA raises both. The call to change a password isn't built yet; with the session cache, on other servers within `cache.session_ttl` |
 
 ## What stays a risk
 
@@ -47,9 +49,10 @@ These are known and accepted.
 | **Guessing codes over many accounts**, if a code is the only step | the limits are per address and per IP; a large attack spreads over both | MFA or a PIN as second step; `digits: 8` makes it 100 times harder |
 | **Notices go to one mailbox** | NIST wants at least two addresses. Whoever reads the mailbox can delete the notice | your app also tells the person, with `OnEvent` |
 | **The lookup key can't be replaced** | OIDC links and recovery codes can't be calculated again from what is stored | it is encrypted with the master key |
-| **A stranger can lock a method for new devices** | NIST wants a method disabled after 100 wrong tries in a row, and `lock_after` does that. Somebody who only knows your address can reach 100 in about 6 days. Known devices keep working | `Unlock`, a new password, or `"lock_after": 0` if you prefer waits that never end |
+| **A stranger can lock a method for new devices** | NIST wants a method disabled after 100 wrong tries in a row, and `lock_after` does that. Somebody who only knows your address can reach 100 in about 4 days for the password, and in about 7 days for a code by message. Known devices keep working | `Unlock`, or `"lock_after": 0` if you prefer waits that never end |
+| **A block can come too early on an overloaded server** | a password try that ends as `LOGIN-BUSY` is taken back, but a block that it helped to start stays. So a block can come before the 10th checked password. It is too strict, never too loose | known devices have their own count and some hashing places of their own; `Unlock` |
 | **PIN with a code by email** | by NIST, 6 digits are not a password | add MFA |
-| **Provider taken over**, with `join` | it can open accounts with an email in `trusted_email_domains` | `refuse`, or MFA for everybody |
+| **Provider taken over**, with `join` (OIDC, not built yet) | it can open accounts with an email in `trusted_email_domains` | `refuse`, or MFA for everybody |
 | **Password thief before the person set up MFA**, account without email | nothing else is left to check | require MFA from the first login; have an email |
 | **Someone blocks a method for new devices** | wrong tries must block. Only an email is needed to block the password there | another way to log in; known devices keep working |
 | **Large attack from many addresses** | hashing costs time; login gets slow for new devices | protection in front of the server |
@@ -60,11 +63,11 @@ These are known and accepted.
 | **Infected or unlocked phone** | it is the person's device | short sessions, PIN in the app |
 | **Botnet with stolen passwords** | few tries from each IP | MFA; watch the events |
 | **An ended session still works for a moment**, with `cache.session_ttl` above `0s` | other servers have it in memory, for 60 seconds at most | `0s`, the default |
-| **Libraries** | mainecoon has no outside audit; Go's own mail and HTTP code | updates, weekly scan |
+| **Libraries** | mainecoon has no outside audit; Go's own mail and HTTP code | updates suggested every week; a scan for known holes at every pull request |
 
 ## Tests
 
-The tests are in the repository and need only Go and a PostgreSQL 18 in `SHINKAI_TEST_DSN`.
+The Go tests are in the repository and need only Go and a PostgreSQL 18 in `SHINKAI_TEST_DSN`. They passed on GitHub on 2026-12-30, without the slow ones.
 
 | Where | What it does |
 |---|---|
@@ -72,6 +75,8 @@ The tests are in the repository and need only Go and a PostgreSQL 18 in `SHINKAI
 | [`test/e2e`](../test/e2e/README.md) | starts the real service and goes through all 46 login options over HTTP: complete, with every step left out, repeated, swapped, and sent 40 times at once. Every answer is compared with [openapi.yaml](openapi.yaml). Also: a killed service, two services on one database, a database that goes away, 39 wrong configs, all examples |
 | `test/security` | attacks the real service: guessing, known and unknown addresses by answer and time, swapped steps and tickets of others, changes in the middle of a login, web pages of others, stolen and swapped database rows, floods. `SHINKAI_SECURITY_FULL=1` adds the slow ones, such as 30 days of PIN guesses |
 | `test/load` | measures speed: `go run ./test/load -dsn <dsn>` |
+| `test/scale` | measures many accounts, up to 100 million, see [Performance](performance.md#many-accounts) |
+| `test/flows` | records the [login flows](flows.md) with a real mail server and authenticator app. Needs Docker |
 
 **Not tested**
 - real mail, SMS and WhatsApp providers, real browsers and phones, a real proxy in front
@@ -100,7 +105,7 @@ A test by someone outside before going live is still needed. Reviews from inside
 
 ## The first review
 
-In December 2026 an earlier version of this design was compared with 17 open-source servers and 18 Go libraries. What became of its proposals:
+In December 2026 an earlier version of this design was reviewed. What became of the proposals:
 
 | Proposal | Now |
 |---|---|
@@ -113,4 +118,5 @@ In December 2026 an earlier version of this design was compared with 17 open-sou
 | 1000 logins a minute per IP is loose | 100, and 50 wrong ones in 10 minutes |
 | clients could treat every success as signed in | only 200 is, unfinished is 202 |
 | remove the caches, and the stored IP and browser name | removed. A session cache came back as a setting, off by default |
-| finding accounts by email, checking the old password, sign out everywhere, admin commands | in the [account module](modules/account/README.md) or later |
+| finding accounts by email | built: `Accounts.Find` |
+| checking the old password, sign out everywhere, admin commands | in the [account module](modules/account/README.md) or later |

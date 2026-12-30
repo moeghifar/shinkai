@@ -8,12 +8,12 @@ These rules apply to every call. The exact contract is in [openapi.yaml](../open
 |---|---|---|
 | `GET /v1/login/options` | what the login page can show | [Login](../modules/login/README.md) |
 | `POST /v1/login` | first step | [First step](../modules/login/README.md#first-step) |
-| `POST /v1/login/challenge` | sends a code, or gives the text to sign | [Next steps](../modules/login/README.md#answers-and-next-steps) |
+| `POST /v1/login/challenge` | sends a code, or sends it again. Later also the text to sign for passkey and device lock | [Next steps](../modules/login/README.md#answers-and-next-steps) |
 | `POST /v1/login/step` | one more step | [Next steps](../modules/login/README.md#answers-and-next-steps) |
 | `POST /v1/login/setup` | starts adding a PIN or MFA method that is needed but missing | [Adding a method](../modules/login/pin-and-mfa.md#adding-a-missing-pin-or-mfa-method) |
 | `GET /v1/session` | who is signed in | [Session](../modules/session/README.md) |
-| `POST /v1/session/refresh` | 1 more hour (outline) | [Session](../modules/session/README.md#refresh) |
-| `POST /v1/logout` | ends this session (outline) | [Logout](../modules/logout/README.md) |
+| `POST /v1/session/refresh` | 1 more hour. **Not built yet** | [Session](../modules/session/README.md#refresh) |
+| `POST /v1/logout` | ends this session. **Not built yet** | [Logout](../modules/logout/README.md) |
 
 Paths are shown as mounted with `sk.Mount(api.Group("/v1"))`. With Fiber you choose them yourself.
 
@@ -21,8 +21,8 @@ Paths are shown as mounted with `sk.Mount(api.Group("/v1"))`. With Fiber you cho
 
 | Topic | Rule |
 |---|---|
-| Request body | `application/json` only, at most 8 KiB (16 KiB when a method is added), only known fields, each once, in exactly this spelling |
-| Answer | plain JSON, `snake_case`. **For a login, only 200 means signed in** |
+| Request body | `application/json` only, at most 8 KiB (16 KiB for `/v1/login/step`), not compressed, only known fields, each once, in exactly this spelling |
+| Answer | plain JSON, `snake_case`. **For a login, only 200 means signed in**; 202 means that something is missing. `/v1/login/setup` answers 204 for a PIN: there is nothing to show |
 | Error | JSON:API document, `application/vnd.api+json`, always one error |
 | Times, ids | UTC in RFC 3339; UUIDv7 |
 | Tokens, keys, signatures | base64url without `=` |
@@ -51,6 +51,8 @@ Lines are separated by one line feed, with none at the end. The whole body is si
 | Refresh token | cookie `__Host-shinkai-refresh`, `SameSite=Strict` | in the body |
 
 - Both cookies are `HttpOnly` and `Secure`. Scripts on the page can't read them.
+- A request with the cookie and a Bearer token at the same time, or with two of either, is not signed in: Shinkai doesn't guess which one counts.
+- Nothing accepts the refresh token yet.
 - Desktop and command-line apps use `mobile`.
 
 ## Requests from other websites
@@ -58,7 +60,9 @@ Lines are separated by one line feed, with none at the end. The whole body is si
 - `web` must send `Origin`, and it must be the own host or in `trusted_origins`.
 - The own host is `public_origin` if you set it, and nothing from the request then. Without it, it is the `Host` header, or `X-Forwarded-Host` from a trusted proxy. Set `public_origin` in production: then no header that a client or a careless proxy passes on can change what counts as "own".
 - `mobile` with an `Origin` or `Sec-Fetch-Site` header is refused. So a script in a web page can't call itself `mobile` and get the tokens in the body.
-- `RequireSession` checks the `Origin` for your own pages too, for everything except reading.
+- `RequireSession` checks the `Origin` for your own pages too when the session comes from the cookie, for everything except reading. A WebSocket is checked as well: it starts as a `GET`, and another website can start one.
+- **Forwarded headers count only from a trusted proxy.** `X-Forwarded-For` is read from the right, only as far as trusted proxies wrote it. An entry that can't be read ends the search at the last trusted proxy.
+- Shinkai checks the origin but sends no CORS headers. The standalone service sends them for `trusted_origins`; in your own app you set CORS with `AllowCredentials`.
 
 ## Errors
 
@@ -76,11 +80,11 @@ Programs decide with `code`. `title` follows the language of the person.
 | `LOGIN-VALIDATION` | 400 | wrong input, device signature or device time (`meta.server_time`) |
 | `LOGIN-INVALID` | 401 | in the first step: wrong password, passkey or device lock, unknown address, or the account state forbids login |
 | `LOGIN-CODE-INVALID` | 401 | code by message wrong, used or expired |
-| `LOGIN-EXPIRED` | 401 | ticket unknown, used, expired or signed by another device: start again |
+| `LOGIN-EXPIRED` | 401 | ticket unknown, used, expired or signed by another device, or the account has changed since: start again |
 | `LOGIN-METHOD-OFF` | 403 | this first step isn't in the config |
 | `LOGIN-STEP-UNAVAILABLE` | 403 | a needed step isn't possible for this person, such as no verified email or a removed method. Only after a correct first step |
 | `LOGIN-RATE-LIMITED` | 429 | too many tries or requests |
-| `LOGIN-BUSY` | 503 | too many logins at the same moment |
+| `LOGIN-BUSY` | 503 | too many logins at the same moment. The try isn't counted, and there is no `Retry-After` |
 | `LOGIN-FAILED` | 500 | our fault |
 | `ORIGIN-FORBIDDEN` | 403 | request from another website |
 | `PIN-INVALID` | 401 | wrong PIN |
@@ -98,6 +102,7 @@ Programs decide with `code`. `title` follows the language of the person.
 | `SESSION-INVALID` | 401 | not signed in, for any reason |
 | `SESSION-FAILED` | 500 | our fault; never treated as signed in |
 
-- `meta.retry_after` is the number of seconds to wait; the `Retry-After` header has the same number. A block that only your app can end has neither.
+- With 429, `meta.retry_after` is the number of seconds to wait; the `Retry-After` header has the same number. A block that only your app can end has neither.
+- Some answers come from xttp and not from Shinkai, with codes such as `HTTP-429`: unknown paths, a body above Fiber's own limit, and xttp's limit of 100 requests a second per IP. The standalone service switches that last limit off.
 - Unknown address, wrong password and suspended account look the same, see [What is hidden](security.md#what-is-hidden).
 - New codes and fields may appear later. A client treats an unknown code by its status.

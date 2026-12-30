@@ -31,9 +31,11 @@ This page explains what Shinkai is for, how the code is organised, and why. The 
 - codes and security notices by email; codes also by SMS and WhatsApp
 - creating and checking sessions
 
-**Directly after, before anything goes live:** refresh and logout.
+Passkey, device lock and OIDC belong to it but aren't built yet: a config that names them is refused.
 
-**Later:** signup pages, forgotten password, profile, changing MFA while signed in, PIN inside the app, admin commands, roles.
+**Directly after, before anything goes live:** refresh and logout. The order is in [Next release](../next-release.md).
+
+**Later:** signup, forgotten password, profile, changing MFA while signed in, PIN inside the app, more admin commands than `account create`, `verify` and `unlock`, roles.
 
 **Not planned:** being an OpenID Connect provider (that is Ory Hydra's job), gRPC in this version, Redis, other databases, AAL3.
 
@@ -45,7 +47,9 @@ This page explains what Shinkai is for, how the code is organised, and why. The 
 | Database | PostgreSQL, nothing else. No Redis | 18 |
 | Database access | `jackc/pgx/v5`; Bun later, as an optional package | 5.14.1 |
 | HTTP | `gofiber/fiber/v3` through `moeghifar/libgo` (`xttp`, `xerr`, `envy`, `climd`) | 3.8.0, 0.6.5 |
-| Encryption, password hashes | `moeghifar/mainecoon` Go's `crypto/*`, `golang.org/x/crypto` | 0.2.4, 0.62.0 |
+| Encryption | `moeghifar/mainecoon` | 0.2.4 |
+| Password hashes, signatures, HMAC | Go's `crypto/*`; `golang.org/x/crypto` for scrypt, Argon2id and bcrypt | Go, 0.62.0 |
+| Ids | `google/uuid` | 1.6.0 |
 | Counters in memory, and sessions if you turn on the [session cache](../modules/session/README.md#session-cache). Nothing of the login is cached | `maypok86/otter/v2` | 2.4.0 |
 | One query for equal reads at the same time | `golang.org/x/sync` | 0.25.0 |
 | Identity check | `santhosh-tekuri/jsonschema/v6` | 6.0.3 |
@@ -69,16 +73,16 @@ flowchart LR
     U --> L["request limits<br/>in memory"]
     U --> S["Store interface"]
     S --> P["pgx, the default"]
-    S --> B["Bun, optional"]
+    S -.-> B["Bun, optional,<br/>not built yet"]
     P --> DB[(PostgreSQL)]
-    B --> DB
+    B -.-> DB
     W["worker<br/>sk.Run"] --> DB
     W --> M["mail, SMS,<br/>WhatsApp"]
 ```
 
 | Layer | Does | Never contains |
 |---|---|---|
-| handler | reads the request, writes the answer | rules |
+| handler | reads the request, checks which website it comes from, writes the answer | login rules |
 | usecase | every rule | HTTP, SQL |
 | store | SQL | readable personal data |
 
@@ -100,12 +104,12 @@ res, err := sk.Login.Start(ctx, call)    // 3. direct call, also Challenge, Step
 go sk.Run(ctx)                           // sends the codes and cleans up
 ```
 
-A direct call must pass the client's IP, and it delivers the tokens itself.
+A direct call must pass the client's IP. It sets `Web` to true only for a browser whose `Origin` it has checked. It delivers the tokens itself.
 
 ## Code structure
 
 ```
-main.go                    two lines: starts cmd
+main.go                    reads the environment, starts cmd
 cmd/  config/              standalone service, uses pkg/ like everyone else
 pkg/                       package shinkai: the only import
   shinkai.go  types.go     New, the public types
@@ -114,21 +118,22 @@ pkg/                       package shinkai: the only import
   login_need.go            what is still missing: one function, no database
   session.go  account.go
   attempts.go  limiter.go  counts in PostgreSQL and in memory
-  password.go  mfa.go      hashing; authenticator and recovery codes
+  password.go  mfa.go      hashing, rules for passwords and PINs; authenticator and recovery codes
+  passwords_common.txt     common passwords that are refused
   otp.go  notice.go  messenger.go  sender_smtp.go  sender_api.go  templates/
   identity.go  protect.go  login fields; keys and encryption
   http.go  http_guard.go   Mount, Fiber handlers, RequireSession
   cache.go                 equal reads share one query; the session cache
   store.go  store_pgx.go  migrate.go  shinkai_bootstrap.sql
 examples/                  xttp, fiber, direct, command line client
-test/                      the running service: every flow, load, attacks
+test/                      the running service: every flow, load, many accounts, attacks
 ```
 
-- **One package.** Importers learn one name. File names may still change while building.
+- **One package.** Importers learn one name. File names may still change while building, and so may the `Store` interface before version 1.0.
 - **Bun is the only exception, later.** It gets its own package, so a project that doesn't import it gets no trace of Bun.
 
 **Style**
-- Plain structs in and out, `ctx` first. No Fiber or pgx types in the public API.
+- Plain structs in and out, `ctx` first. Fiber and xttp types appear only in `Mount`, the handlers, `RequireSession` and `SessionFrom`; pgx types only in `PGX` and `Migrate`.
 - SQL is fixed text with parameters only.
 - A failure always means "not signed in". No default case grants access.
 - Secrets have a type that prints `[redacted]`.
@@ -138,7 +143,8 @@ test/                      the running service: every flow, load, attacks
 
 It uses the package like everyone else, without private shortcuts. It reads the config file, takes secrets from the environment, sends the messages and cleans up every hour.
 
-- It refuses a database on another machine without `sslmode=verify-full`.
+- It refuses a database on another machine without `sslmode=verify-full`. `SHINKAI_DB_INSECURE=true` allows it with a warning, only for a private Docker network on one machine.
+- It ends a database statement, or a transaction that does nothing, after 30 seconds, unless `DB_DSN` sets other limits.
 - Give it a database user that can only read and write rows. Use a different user to create the tables.
 
 ## Decisions and reasons
@@ -151,15 +157,15 @@ It uses the package like everyone else, without private shortcuts. It reads the 
 | No Redis | one service less to run and protect | shared counters in Redis |
 | Only 200 means signed in | an app can't mistake a half-finished login for a complete one | 200 with a "needs MFA" flag |
 | The server decides the next step | a client can't skip or swap steps | the client says which step it does |
-| One row per running login | every step, passkey answer and OIDC `state` works once | an encrypted ticket that isn't stored: could be used twice |
+| One row per running login | every step works once; passkey answers and OIDC `state` will too | an encrypted ticket that isn't stored: could be used twice |
 | Random tokens, checked in the database | a session can be ended at once, or within `cache.session_ttl` on other servers | JWT: no lookup, but hard to withdraw |
-| Refresh token bound to a device key | a stolen refresh token alone is useless | refresh token only |
+| Refresh token bound to a device key (refresh isn't built yet) | a stolen refresh token alone is useless | refresh token only |
 | PBKDF2 by default | NIST-approved, needs almost no memory | Argon2id is only read, for imported users. bcrypt reads only 72 bytes |
 | Password hashes are encrypted | the key can be changed without new passwords | an HMAC with the key: a change needs every password again |
 | Codes are calculated, not stored | a stolen database has no codes, not even a hash of one | a stored hash: 6 digits can be tried out quickly |
 | One sending place per address | a flood of requests can't fill a queue | a list of messages |
-| `same_email: "refuse"` by default | a provider can't open an existing account | joining by itself: more convenient, more trust in the provider |
-| MFA is set up inside the first login | no signed-in state without it | a session that may only add MFA |
+| `same_email: "refuse"` by default (OIDC isn't built yet) | a provider can't open an existing account | joining by itself: more convenient, more trust in the provider |
+| Required MFA is set up inside the first login | no signed-in state without it, except in the grace period for older accounts | a session that may only add MFA |
 | Reasons are hidden by default | nobody can find out who has an account | exact errors, available with `show` for internal tools |
 
 ## Build order

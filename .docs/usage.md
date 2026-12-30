@@ -2,6 +2,7 @@
 
 This page is for whoever builds the login page or the app. It covers the login as it works today. All fields are in [openapi.yaml](openapi.yaml), all rules on the [login page](modules/login/README.md).
 
+- [Before the first login](#before-the-first-login)
 - [The one rule](#the-one-rule)
 - [If the state is X, call Y](#if-the-state-is-x-call-y)
 - [Why no step can be skipped](#why-no-step-can-be-skipped)
@@ -12,6 +13,13 @@ This page is for whoever builds the login page or the app. It covers the login a
 - [Signing](#signing)
 
 Every scenario with its real requests and answers: [recorded login flows](flows.md).
+
+## Before the first login
+
+1. **Shinkai runs**, as a service or inside your Go app: see the [README](../README.md).
+2. **The person exists, and the email or phone is marked as verified.** Otherwise the login answers as for an unknown address. There is no signup call yet. With the service: `shinkai account create --data '{"email":"budi@example.com"}' --verified email`, with the password in `SHINKAI_PASSWORD` or on stdin. In Go: `sk.Account.Create` with `shinkai.WithVerified("email")` and `shinkai.WithPassword(...)`.
+3. **The device has a key pair**, and your app can sign with it: see [Signing](#signing).
+4. **You know your device type.** A browser is `web`: it sends `Origin`, which must be the address of Shinkai itself (`public_origin`) or in `trusted_origins`. Everything else is `mobile` and must not send `Origin` or `Sec-Fetch-Site`.
 
 ## The one rule
 
@@ -41,7 +49,7 @@ The server keeps the state of each login. You read it from the last answer:
 |---|---|---|---|
 | **1. Start** | no ticket yet | `/login` | read the answer |
 | **2. Code needed** | 202, `verify`, `email_otp` or `phone_otp`, **without `sent`** | **`/challenge`** | state 3 |
-| **3. Code asked for** | 202 with `sent` | `/step` with the code. "Send again": `/challenge` | read the answer |
+| **3. Code asked for** | 202 with `sent` | `/step` with the code. "Send again": `/challenge` | read the answer. With `"sent": false` no new code was sent: wait `resend_after` seconds, then `/challenge` |
 | **4. PIN needed** | 202, `verify`, `pin` | `/step` with the PIN | read the answer |
 | **5. MFA needed** | 202, `verify`, `mfa_authenticator`, maybe also `recovery_code` | `/step` with the code | read the answer |
 | **6. New PIN needed** | 202, `setup`, `pin` | `/step` with the new PIN | read the answer |
@@ -70,6 +78,7 @@ stateDiagram-v2
 |---|---|
 | MFA code while the PIN is needed | 400 `LOGIN-VALIDATION` |
 | `/setup` when the person already has an authenticator | 400 `LOGIN-VALIDATION` |
+| `/step` for a new authenticator, without `/setup` before | 400 `LOGIN-VALIDATION` |
 | `/challenge` when no code is needed | 400 `LOGIN-VALIDATION` |
 | the same correct step twice, or an old ticket | 401 `LOGIN-EXPIRED` |
 | a ticket instead of a session, at `GET /v1/session` | 401 `SESSION-INVALID` |
@@ -111,7 +120,7 @@ These cases are tested against the real service: [steps_test.go](../test/securit
 | `POST /v1/login` | start: password, or asking for a code | |
 | `POST /v1/login/step` | **send what the person typed**: code, PIN, recovery code | email and password alone |
 | `POST /v1/login/challenge` | **send a code**, or send it again | password, PIN, authenticator app |
-| `POST /v1/login/setup` | **get the QR code** for a new authenticator app | people who have one already |
+| `POST /v1/login/setup` | **get the QR code** for a new authenticator app | people who have one already. For a PIN it only answers 204: nothing to show |
 | `GET /v1/login/options` | know which login ways are on, before the login | pages with a fixed form |
 | `GET /v1/session` | know who is signed in, after the login | |
 
@@ -119,11 +128,11 @@ These cases are tested against the real service: [steps_test.go](../test/securit
 
 ## Examples
 
-The config decides which of these you get. The `device` and the signatures are left out here, see [Signing](#signing).
+The config decides which of these you get. The first step always sends `device`, shown only in example 1, and every call is signed, see [Signing](#signing).
 
 ### 1. Email and password
 
-Config: `["identifier_password"]`, and the person has no authenticator app. **One call.**
+Config: `["identifier_password"]`, MFA isn't required, and the person has no authenticator app. **One call.**
 
 ```mermaid
 sequenceDiagram
@@ -134,8 +143,27 @@ sequenceDiagram
 ```
 
 ```json
-{ "method": "identifier_password", "identifier": "budi@example.com", "password": "kopi hitam tanpa gula", "device": { } }
+{ "method": "identifier_password", "identifier": "budi@example.com", "password": "kopi hitam tanpa gula", "device": { "type": "mobile", "key": "<87 characters>", "signed_at": "2026-12-30T05:37:45Z" } }
 ```
+
+The 200 for a `mobile` app. On `web` the two tokens are only in the cookies:
+
+```json
+{
+  "session_id": "01a2c574-5843-74c7-b7cb-6571043670ec",
+  "account_id": "01a2c574-5717-7bdc-9eb5-b8e04aa93284",
+  "device_type": "mobile",
+  "methods": ["identifier_password"],
+  "aal": 1,
+  "expires_at": "2026-12-30T06:37:46.052446Z",
+  "refresh_until": "2027-01-06T05:37:46.052446Z",
+  "refresh_nonce": "<43 characters>",
+  "access_token": "<43 characters>",
+  "refresh_token": "<43 characters>"
+}
+```
+
+`aal` is 2 after a password and MFA, otherwise 1.
 
 ### 2. Code by email, without a password
 
@@ -162,7 +190,7 @@ sequenceDiagram
 { "ticket": "<ticket>", "method": "email_otp" }
 ```
 
-For `phone_otp`, also send `channel`: `sms` or `whatsapp`. The answer is 202 with `sent` and `resend_after`. `"sent": false` means it was too early: wait `resend_after` seconds. A new code makes the old one useless.
+For `phone_otp`, you can also send `channel`, `sms` or `whatsapp`, to `/login` and `/challenge`. Without it, the first one in the config is used. If `phone_otp` was the first step, "send again" keeps its channel. The answer is 202 with `sent` and `resend_after`. `"sent": false` means it was too early: wait `resend_after` seconds. This can also happen at `/login`, if somebody asked for a code for this address just before. Then this login has no code yet: call `/challenge` after the wait. A new code makes the old one useless.
 
 ### 3. Password, then a code by email
 
@@ -266,13 +294,19 @@ if (res.status === 200) showApp()
 else showError(res)
 ```
 
-The loop is shortened: `/challenge` and `/setup` can fail too, see below. For `phone_otp`, `/challenge` also needs the `channel`.
+The loop is shortened: `/challenge` and `/setup` can fail too, see below, and `"sent": false` needs a wait and then `/challenge`. For `phone_otp`, `/challenge` can also take the `channel`.
 
 Pages that work: [Shinkai Web](https://github.com/moeghifar/shinkai-web). An example for the command line: [examples/client](../examples/client).
 
 **After the 200:** on `web` the browser keeps the session in cookies that scripts can't read. A `mobile` app gets `access_token` and `refresh_token` and sends `Authorization: Bearer <access_token>`. Ask `GET /v1/session` who is signed in. The session lasts 1 hour by default. Refresh and logout aren't built yet. If the 200 has `mfa_setup`, tell the person that they'll need MFA from `until` on, or after `logins_left` more logins.
 
 ## When something is wrong
+
+Every error looks like this, as `application/vnd.api+json`. Decide by `code`; `title` is for people, in their language:
+
+```json
+{ "errors": [{ "status": "429", "code": "PIN-RATE-LIMITED", "title": "Please wait before trying the PIN again", "meta": { "retry_after": 120 } }] }
+```
 
 | `code` | What to do | Ticket |
 |---|---|---|
@@ -283,7 +317,18 @@ Pages that work: [Shinkai Web](https://github.com/moeghifar/shinkai-web). An exa
 | any 429 | wait `Retry-After` seconds. Without that header, only your support can help | still works until it expires |
 | `LOGIN-BUSY` | try the same call again after a moment | still works |
 | `LOGIN-STEP-UNAVAILABLE` | this person can't do the step, for example without a verified email: show your support | can't go on |
-| `LOGIN-VALIDATION` | a mistake in the app, or a device with the wrong time (`meta.server_time`) | still works |
+| `LOGIN-VALIDATION` | a mistake in the app, or a device with the wrong time (`meta.server_time`). In the first step also a wrong signature | still works |
+| `LOGIN-METHOD-OFF` | this first step isn't in the config: ask `GET /v1/login/options` | none yet |
+| `ORIGIN-FORBIDDEN` | the `Origin` doesn't fit: check `public_origin`, `trusted_origins` and the device type | still works |
+| `LOGIN-FAILED`, `SESSION-FAILED` | a problem of the server: try again later. Never treat it as signed in | may still work |
+| `SESSION-INVALID` | not signed in: start with `/login` | |
+| `MFA-REQUIRED` | a page of your own app asks for a recent MFA proof: log in again. It helps only people who have an authenticator, or if the config requires MFA | |
+
+All codes are in [HTTP conventions](architecture/http.md#errors). Three things that may surprise you:
+
+- A wrong or missing signature in a call **with a ticket** gives `LOGIN-EXPIRED`, not `LOGIN-VALIDATION`. If a fresh ticket is "expired", check your signature first.
+- A code that is too old, used up or never asked for gives `LOGIN-CODE-INVALID`, like a wrong one.
+- `LOGIN-BUSY` has no `Retry-After`.
 
 Three things people get wrong:
 
@@ -293,7 +338,7 @@ Three things people get wrong:
 
 ## Signing
 
-Each device makes one key pair and keeps it. That is why a stolen ticket is useless on another device.
+Each device makes one key pair (ECDSA P-256) and keeps it. That is why a stolen ticket is useless on another device.
 
 One rule for all four calls: the header `Device-Signature` holds the signature over 2 lines, separated by `\n`.
 
@@ -302,6 +347,16 @@ One rule for all four calls: the header `Device-Signature` holds the signature o
 | 1 | the name of the call: `shinkai/v1/login`, `shinkai/v1/login/step`, `shinkai/v1/login/challenge` or `shinkai/v1/login/setup` |
 | 2 | the SHA-256 of the body exactly as you send it, as base64url |
 
-So every byte of every body is signed, the password and the first call too. In the first call the body also holds the public key and the time of the device (`device.signed_at`), and a body older than 5 minutes is refused.
+So every byte of every body is signed, the password and the first call too. In the first call the body also holds `device`:
+
+| Field | What |
+|---|---|
+| `type` | `web` or `mobile` |
+| `key` | the public key as 65 bytes (`0x04`, x, y), as base64url: 87 characters |
+| `signed_at` | the time of the device, RFC 3339. More than 5 minutes away from the server is refused |
+
+The signature is ECDSA with SHA-256 over the 2 lines, with no line feed at the end. Send r and s, 32 bytes each, as base64url: 86 characters. Many libraries give the longer DER form, which is refused. Base64url is always without `=`.
+
+A version for the shell is in the [recorded flows](flows.md#how-a-call-is-signed), one in Go in [device.go](../examples/client/device/device.go).
 
 For the browser, copy [shinkai.js](https://github.com/moeghifar/shinkai-web/blob/main/web/shared/shinkai.js): it does all of this, see the [frontend guide](https://github.com/moeghifar/shinkai-web/blob/main/docs/frontend.md). The rules are in [HTTP conventions](architecture/http.md#device-signature).

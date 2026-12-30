@@ -6,6 +6,7 @@ How Shinkai stays fast, and what was measured. All numbers are from 2026-12-30, 
 - [Reads share one query](#reads-share-one-query)
 - [Session cache](#session-cache)
 - [Password checks](#password-checks)
+- [Indexes](#indexes)
 - [Many accounts](#many-accounts)
 - [Measured](#measured)
 - [Not measured](#not-measured)
@@ -16,7 +17,8 @@ How Shinkai stays fast, and what was measured. All numbers are from 2026-12-30, 
 |---|---|---|
 | `GET /v1/session` | one indexed query | 70,000 a second |
 | `POST /v1/login` with a password | one password hash: 600,000 rounds of PBKDF2, on purpose | about 275 a second on 32 threads |
-| a code, PIN or authenticator step | a few queries, no slow hash | far above the password login |
+| a PIN step | a few queries and one hash, like a password | limited like the password login |
+| a code or authenticator step | a few queries, no slow hash | not measured alone |
 
 So the session check is the hot path, and the password hash is the limit for logins. Everything below follows from that.
 
@@ -26,8 +28,9 @@ When several equal reads run at the same moment, only one query goes to the data
 
 - Seven reads do it: finding an account by address or id, the identity, the running login, the MFA methods, one method, and the session check.
 - Queries that lock, count or write always run alone. A wrong try is never shared.
-- **It has no duration.** An answer is shared only while its query runs. Nothing old is served.
-- A session check during a login of the same person asks again, so a new login or a logout is never missed.
+- **It has no duration.** An answer is shared only while its query runs. After a change by Shinkai on this server, nobody joins an older query. After a change on another server or with SQL, a check can still get the answer of a query that had already started.
+- A session check joins any running query for the same session and looks afterwards whether this person had a change meanwhile. Then it asks again. If it stopped joining after every change of anybody, each login would end the sharing for all.
+- What it costs: if the shared query fails, everybody who waits for it gets the error. Somebody who hangs up leaves alone; the query goes on, at most 15 seconds.
 
 Effect with 256 connections and no pause:
 
@@ -60,7 +63,9 @@ A cache does not help when every request is for a different person. Nothing is f
 
 ## Session cache
 
-`cache.session_ttl` keeps the answer of a session check in memory. **It is off by default.** With it, an ended session keeps working on *other* servers for up to that time.
+`cache.session_ttl` keeps the answer of a session check in memory. **It is off by default.** With it, a session that was ended on another server, by a command or with SQL keeps working for up to that time. One that Shinkai ends on the same server stops at once.
+
+Only found sessions are kept, by the hash of the token. "Not found" and errors are always asked again. The time counts from the start of the query, and using the session doesn't make it longer.
 
 Measured from 0 to 60 seconds at 6,000 checks a second:
 
@@ -78,12 +83,24 @@ Measured from 0 to 60 seconds at 6,000 checks a second:
 
 ## Password checks
 
-A password hash is slow on purpose. Without a limit, a burst of logins would take every processor and all memory.
+A password hash is slow on purpose. Without a limit, a burst of logins would take every processor, and with scrypt or Argon2id all memory. PINs are hashed in the same way and use the same places.
 
-- Only as many hashes run at once as the machine can carry. The others wait in line.
-- A login that waits longer than `max_wait` (2 seconds) gets `503 LOGIN-BUSY` with `Retry-After`, not a stuck connection.
-- A refused request (bad signature, limit per IP) costs no hash and no query.
+- By default three quarters of the processors hash at once (`max_parallel`). The others wait in line, first come, first served, as far as the next rules allow. **Cost:** the last quarter never helps with logins. It keeps the session checks fast.
+- One IP gets at most a quarter of the places, and a quarter is kept for known devices. **Cost:** many people behind one IP wait for each other even when other places are free.
+- Hashes that need memory use at most half of the memory limit (`GOMEMLIMIT` or the container) together. **Cost:** on a small server, scrypt gets fewer places. One hash can always run.
+- After the correct password, a hash in an older form costs a second one, once per person.
+- A login that waits longer than `max_wait` (2 seconds) gets `503 LOGIN-BUSY`, not a stuck connection. The try isn't counted as a wrong one.
+- A first step with a bad signature or above the limit per IP costs no hash and no query. The limit per IP and address, and the signature of a later step, need one query first, but no hash.
 - Every login answer takes at least `min_answer_time` (500 ms). This hides whether the address exists; it does not slow the server down, because the wait uses no processor.
+
+## Indexes
+
+Every statement that runs during a login, a session check or the sending of messages finds its rows through an index, and so does the clean-up. Tests ask PostgreSQL for the plan of each and fail if one reads a whole table.
+
+- Tokens, tickets and addresses are found by a unique key over their hash. For addresses only verified ones are in it.
+- The indexes of the queues for codes and notices hold only the rows with the status `waiting` or `sending`, so they stay small. Most indexes of the clean-up also leave out rows that it never deletes.
+- `key_id` has no foreign key, because every new account would lock the same few rows of `shinkai_keys`.
+- **Cost:** each index takes disk space, and every write to its rows has to update it. Those for the clean-up do nothing for a login.
 
 ## Many accounts
 
@@ -97,7 +114,7 @@ Tested with 100 million accounts in one PostgreSQL:
 | new accounts without a password | 17,659 a second |
 | new accounts with a password | 232 a second, the hash is the limit |
 
-- Every clean-up statement uses its own index, and a test fails if one reads a whole table.
+- Every clean-up statement uses an index, see [Indexes](#indexes).
 - New accounts don't wait for each other.
 - **10 billion is calculated, not measured:** 7 to 9 TB for accounts, up to 18 TB with a session each. One PostgreSQL is sensible up to about 1 billion people; beyond that the data must be split, and Shinkai has nothing for that.
 

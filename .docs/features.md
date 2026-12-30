@@ -1,6 +1,6 @@
 # Features: what is built
 
-Checked on 2026-12-30 against the code of branch `feat/login-initialization`. What comes next is in the [roadmap](roadmap.md).
+Checked on 2026-12-30 against the code of branch `feat/login-initialization`. What comes next is in [the next release](next-release.md).
 
 Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind it), `[ ]` not built.
 
@@ -19,11 +19,11 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 | Codes and notices | 8 | 0 | 0 |
 | Protection against attacks | 13 | 0 | 3 |
 | Encryption and keys | 6 | 0 | 1 |
-| Configuration | 4 | 1 | 0 |
+| Configuration | 3 | 2 | 0 |
 | Ways to use it | 7 | 0 | 1 |
 | Database | 4 | 0 | 2 |
 | Speed | 6 | 0 | 0 |
-| Tests | 3 | 2 | 3 |
+| Tests | 4 | 1 | 3 |
 | Docs | 4 | 1 | 0 |
 | **Total** | **93** | **11** | **27** |
 
@@ -46,7 +46,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 
 ## Feature PIN
 - PIN as an extra step of a login [v]
-- Choose a PIN at the first login: `POST /v1/login/setup` [v]
+- Choose a PIN at the first login: `POST /v1/login/step` [v]
 - Easy PINs are refused (123456, birthday, part of the phone number) [v]
 - Wrong PINs end the login, then block the PIN for a day [v]
 - Change the PIN while signed in [ ]
@@ -149,7 +149,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 ## Feature Configuration
 - One JSON file, plus environment variables for the service [v]
 - A wrong setting stops the start and is named; a risky one gives a warning [v]
-- Warning for every setting below NIST or ASVS [v]
+- Warning for a setting below NIST or ASVS [~] `lock_after` at 0 or above 100 gives none
 - A login way that isn't built yet is refused at start [v]
 - Every setting has an effect [~] `session.retry_window` and `rate_limit.refresh_per_ip` wait for refresh
 
@@ -184,7 +184,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - Full login flow and attack runs pass on the newest code [v]
 - 14 login scenarios recorded with a real mail server and authenticator app [v]
 - Slow attack tests and long random tests [~] only run by hand
-- Automatic checks on GitHub [~] written, no run confirmed yet
+- Automatic checks on GitHub, passed on 2026-12-30 [v]
 - Real mail, SMS and WhatsApp providers [ ]
 - Real browsers, phones and a real proxy [ ]
 - Security test by somebody outside [ ]
@@ -193,5 +193,5 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - README with a quick start [v]
 - Design, configuration, security and known risks [v]
 - Guide: using the API [v]
-- Performance, standards, comparison with other projects, roadmap [v]
+- Performance, standards, next release [v]
 - API file `openapi.yaml` [~] every answer of the tests matches it; the health checks are missing
