@@ -506,17 +506,22 @@ func TestPasswordThrottle(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		// On a slow machine some find no free processor: LOGIN-BUSY, and that try doesn't count. In the end exactly 10 were checked.
-		checked := got[shinkai.CodeInvalid]
-		if checked > 10 || checked+got[shinkai.CodeBusy]+got[shinkai.CodeRateLimited] != 40 {
+		// On a slow machine some find no free place in time: LOGIN-BUSY, nothing was checked. The block may then come
+		// before the 10th checked password (a busy try is taken back, but the block it helped to start stays), never after it.
+		checked, busy := got[shinkai.CodeInvalid], got[shinkai.CodeBusy]
+		if checked > 10 || busy == 0 && checked != 10 || checked+busy+got[shinkai.CodeRateLimited] != 40 {
 			t.Fatal(address, got)
 		}
-		for ; checked < 10; checked++ {
+		for {
 			_, err := r.start(newDevice(), "identifier_password", address, "salah salah salah")
+			if shinkai.IsCode(err, shinkai.CodeRateLimited) {
+				break
+			}
 			want(t, err, shinkai.CodeInvalid)
+			if checked++; checked > 10 {
+				t.Fatal(address, "more than 10 passwords checked", got)
+			}
 		}
-		_, err := r.start(newDevice(), "identifier_password", address, "salah salah salah")
-		want(t, err, shinkai.CodeRateLimited)
 	}
 	_, err := r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword)
 	want(t, err, shinkai.CodeRateLimited) // also the right one
