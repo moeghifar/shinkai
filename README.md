@@ -127,3 +127,9 @@ Good to know:
 - [HTTP: requests, signatures, errors](.docs/architecture/http.md) and the [OpenAPI file](.docs/openapi.yaml)
 - [Login, step by step](.docs/modules/login/README.md)
 - [Security](.docs/architecture/security.md) and the [review with known risks](.docs/review.md)
+
+## Security and licence
+
+Found a security problem? Please report it in private: see [SECURITY.md](SECURITY.md).
+
+Shinkai is free software under the [Apache License 2.0](LICENSE). Parts from others are named in [NOTICE](NOTICE).
