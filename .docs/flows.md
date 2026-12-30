@@ -5,7 +5,7 @@ wrote down the request and the answer. If an answer isn't the expected one, the 
 
 | | |
 |---|---|
-| Recorded | 2026-12-30 (UTC), commit `4deaaa7` with changes |
+| Recorded | 2026-12-30 (UTC) |
 | Service | `shinkai serve` on PostgreSQL 18, one config for each part A to E |
 | Mail | [Mailpit](https://mailpit.axllent.org) 1.35.1: Shinkai sends by SMTP with STARTTLS, the script reads the mailbox |
 | Authenticator | [Vaultwarden](https://github.com/dani-garcia/vaultwarden) 1.38.0 with the Bitwarden client `bw` 2026.11.2: it keeps the secret and makes the codes |
