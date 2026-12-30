@@ -277,9 +277,7 @@ func (c *client) send(path string, body []byte, signature string) (*answer, erro
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if signature != "" {
-		req.Header.Set("Device-Signature", signature)
-	}
+	req.Header.Set("Device-Signature", signature)
 	return c.do(req)
 }
 

@@ -353,26 +353,15 @@ FROM (SELECT clock_timestamp() AS c) x`,
 		l.DeviceKey, l.Challenge, l.Lookup, l.Channel, l.Locale, l.SetupFactor, ttl)
 }
 
-const loginColumns = `ticket_hash, account_id, login_version, first_method, done, oidc_joined, device_type,
-    device_key, challenge, lookup_hash, channel, locale, setup_factor`
+const loginColumns = `ticket_hash, account_id, coalesce(login_version, 0) AS login_version, first_method, done, oidc_joined,
+    device_type, device_key, challenge, lookup_hash, coalesce(channel, '') AS channel, coalesce(locale, '') AS locale, setup_factor`
 
 func (s *pgxStore) login(ctx context.Context, sql string, ticketHash []byte) (*LoginRow, error) {
 	var l LoginRow
-	var version *int
-	var channel, locale *string
-	err := s.db.QueryRow(ctx, sql, ticketHash).Scan(&l.TicketHash, &l.AccountID, &version, &l.FirstMethod, &l.Done,
-		&l.OIDCJoined, &l.DeviceType, &l.DeviceKey, &l.Challenge, &l.Lookup, &channel, &locale, &l.SetupFactor)
+	err := s.db.QueryRow(ctx, sql, ticketHash).Scan(&l.TicketHash, &l.AccountID, &l.LoginVersion, &l.FirstMethod, &l.Done,
+		&l.OIDCJoined, &l.DeviceType, &l.DeviceKey, &l.Challenge, &l.Lookup, &l.Channel, &l.Locale, &l.SetupFactor)
 	if err != nil {
 		return nil, pgxErr(err)
-	}
-	if version != nil {
-		l.LoginVersion = *version
-	}
-	if channel != nil {
-		l.Channel = *channel
-	}
-	if locale != nil {
-		l.Locale = *locale
 	}
 	return &l, nil
 }

@@ -116,13 +116,9 @@ func newMessenger(s *Shinkai, senders Senders) (*messenger, error) {
 	if q.Workers < 1 || q.MaxPerMinute < 1 || q.Lease <= 0 {
 		return nil, errors.New("shinkai: delivery.queue: workers, max_per_minute and lease must be positive")
 	}
-	m := &messenger{s: s, senders: map[string]Sender{}, wakeup: make(chan struct{}, q.Workers)}
+	m := &messenger{s: s, wakeup: make(chan struct{}, q.Workers),
+		senders: map[string]Sender{"email": senders.Email, "sms": senders.SMS, "whatsapp": senders.WhatsApp}}
 	m.rate.max = q.MaxPerMinute
-	for ch, x := range map[string]Sender{"email": senders.Email, "sms": senders.SMS, "whatsapp": senders.WhatsApp} {
-		if x != nil {
-			m.senders[ch] = x
-		}
-	}
 	for _, method := range []string{MethodEmailOTP, MethodPhoneOTP} {
 		o := m.otp(method)
 		if o == nil || !m.needed(method) {

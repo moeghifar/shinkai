@@ -181,13 +181,9 @@ func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *dev
 		}
 	}
 	c := s.counter(MethodPassword, lookup, a, dev.hash)
-	try, err := s.store.Count(ctx, c.kind, c.hash, c.rule)
+	try, err := s.count(ctx, ev, c, CodeRateLimited)
 	if err != nil {
 		return nil, err
-	}
-	if !try.OK {
-		ev.Reason = "blocked"
-		return nil, blocked(CodeRateLimited, try)
 	}
 	sealed, owner := s.dummy, ""
 	if a != nil && a.PasswordHash != nil {
@@ -438,7 +434,7 @@ func (l *Login) Challenge(ctx context.Context, c SignedCall) (*ChallengeResult, 
 			return nil, err
 		}
 		m := t.body.Method
-		if act, methods := s.needs(t.row, t.acc); act != actVerify || !slices.Contains(methods, m) || addressMethod(m) == "" {
+		if act, methods := s.needs(t.row, t.acc); act != actVerify || !slices.Contains(methods, m) || !settingIsCode(m) {
 			return nil, invalid("/method", nil)
 		}
 		if n := s.limit.code(t.ip); n > 0 {
@@ -485,13 +481,6 @@ func (l *Login) Challenge(ctx context.Context, c SignedCall) (*ChallengeResult, 
 		s.msg.wake()
 		return out, nil
 	})
-}
-
-func addressMethod(m string) string {
-	if m == MethodEmailOTP || m == MethodPhoneOTP {
-		return m
-	}
-	return ""
 }
 
 // purpose: a code that the option asks for is a login step; every other one confirms adding a PIN or MFA method.

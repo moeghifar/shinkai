@@ -39,7 +39,7 @@ func (s *Shinkai) counter(method string, lookup []byte, a *Account, dev []byte) 
 	switch {
 	case a != nil && a.KnownDevice:
 		c.kind, c.hash = "device:"+method, s.keys.hash("device", a.ID[:], dev)
-	case method != MethodPassword && addressMethod(method) == "":
+	case method != MethodPassword && !settingIsCode(method):
 		c.hash = s.keys.hash("account", a.ID[:])
 	}
 	return c
@@ -58,6 +58,15 @@ func (s *Shinkai) lock(ctx context.Context, c counter, a *Account, n Counted) {
 	if err := s.store.SetLocked(ctx, a.ID, &until, c.kind); err != nil {
 		s.log.WarnContext(ctx, "shinkai: block not shown on the account", "error", err.Error())
 	}
+}
+
+// count counts one try. A try that is blocked ends here with code.
+func (s *Shinkai) count(ctx context.Context, ev *Event, c counter, code string) (Counted, error) {
+	try, err := s.store.Count(ctx, c.kind, c.hash, c.rule)
+	if err == nil && !try.OK {
+		ev.Reason, err = "blocked", blocked(code, try)
+	}
+	return try, err
 }
 
 func blocked(code string, n Counted) error {

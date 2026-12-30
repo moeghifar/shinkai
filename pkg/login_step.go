@@ -115,13 +115,9 @@ func (l *Login) code(ctx context.Context, ev *Event, t *ticket) (*proof, error) 
 func (l *Login) pin(ctx context.Context, ev *Event, t *ticket) (*proof, error) {
 	s := l.s
 	c := s.counter(MethodPIN, nil, t.acc, t.dev)
-	try, err := s.store.Count(ctx, c.kind, c.hash, c.rule)
+	try, err := s.count(ctx, ev, c, CodePINRateLimited)
 	if err != nil {
 		return nil, err
-	}
-	if !try.OK {
-		ev.Reason = "blocked"
-		return nil, blocked(CodePINRateLimited, try)
 	}
 	encoded, err := s.keys.open("shinkai_accounts", "pin_hash", t.acc.ID.String(), *t.acc.PINHash)
 	if err != nil {
@@ -187,13 +183,9 @@ func (l *Login) newPIN(ctx context.Context, ev *Event, t *ticket) (*proof, error
 func (l *Login) second(ctx context.Context, ev *Event, t *ticket, check func() (bool, error)) (*taken, error) {
 	s := l.s
 	c := s.counter(t.body.Method, nil, t.acc, t.dev)
-	try, err := s.store.Count(ctx, c.kind, c.hash, c.rule)
+	try, err := s.count(ctx, ev, c, CodeMFARateLimited)
 	if err != nil {
 		return nil, err
-	}
-	if !try.OK {
-		ev.Reason = "blocked"
-		return nil, blocked(CodeMFARateLimited, try)
 	}
 	ok, err := check()
 	if err != nil {
@@ -382,7 +374,7 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 				if err := p.use(tx, a, &res); err != nil {
 					return err
 				}
-				if a, err = tx.LockAccount(ctx, a.ID, dev); err != nil { // adding a method raised login_version
+				if a, err = tx.AccountByID(ctx, a.ID, dev); err != nil { // adding a method raised login_version
 					return err
 				}
 			}
