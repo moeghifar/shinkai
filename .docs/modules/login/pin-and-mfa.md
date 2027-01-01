@@ -2,6 +2,7 @@
 
 - [PIN](#pin)
 - [MFA methods](#mfa-methods)
+- [Wrong codes](#wrong-codes)
 - [When is MFA asked?](#when-is-mfa-asked)
 - [Adding a missing PIN or MFA method](#adding-a-missing-pin-or-mfa-method)
 - [Acceptance tests](#acceptance-tests)
@@ -14,7 +15,7 @@ A PIN can be a later step of a login option, such as `["identifier_password", "p
 
 | Wrong PIN | What happens |
 |---|---|
-| 1st, 2nd, 3rd | 401 `PIN-INVALID`, then wait 1 second, 2 minutes, 5 minutes. A try during the wait: 429 `PIN-RATE-LIMITED` |
+| 1st, 2nd, 3rd | 401 `PIN-INVALID` with `meta.retry_after`, then wait 1 second, 2 minutes, 5 minutes. A try during the wait: 429 `PIN-RATE-LIMITED` |
 | 4th | this login ends: 401 `PIN-LOCKED`. **Log in again from the first step** |
 | 8th | the same |
 | 12th | the same, and no PIN is accepted for 24 hours: 429 `PIN-RATE-LIMITED` |
@@ -44,7 +45,29 @@ A PIN can be a later step of a login option, such as `["identifier_password", "p
 - **Planned, device lock:** the P-256 key will be in the phone's hardware and open with finger, face or phone lock. The ML-DSA-65 key will be stored encrypted by it. It protects against future quantum computers.
 - A fake login page can pass on every method that is built today. Only the planned passkey will stop that.
 
-**Wrong codes.** `mfa_authenticator` and `recovery_code` have one count each, per account, and a known device has its own. A wrong code is 401 `MFA-INVALID`. After 5 wrong ones no code is checked for 10 minutes, after 10 for 1 hour, then for 24 hours after every 5 more: 429 `MFA-RATE-LIMITED`. The first code of a new authenticator is counted in the same way. When a block starts, the person gets the notice `step_blocked`. The ticket stays, so the other method can still be used.
+## Wrong codes
+
+`mfa_authenticator` and `recovery_code` have one count each, per account, and a known device has its own. So the other method can still be used while one waits.
+
+**Authenticator.** 3 wrong codes, 10 seconds, 3 rounds, then the login ends:
+
+| Wrong code | What happens |
+|---|---|
+| 1st, 2nd | 401 `MFA-INVALID` |
+| 3rd, 6th | 401 `MFA-INVALID` with `meta.retry_after`, then wait 10 seconds. A try during the wait: 429 `MFA-RATE-LIMITED`, and the ticket stays |
+| 9th | this login ends: 401 `MFA-LOCKED`. **Log in again from the first step.** The next login goes on at try 10, without a wait |
+| 18th | the same |
+| 27th | the same, and no code is accepted for 24 hours: 429 `MFA-RATE-LIMITED` |
+| every 3rd after that | the login ends, and 24 hours again |
+
+- The login ends also if the client hangs up, and the person gets the notice `step_blocked`. There is no notice for the waits of 10 seconds. Sessions stay.
+- **A new login alone does not clear the count.** Only one completed with the correct code does, or `reset_after` (7 days) without a try. The right password of a new login clears nothing.
+- So at most 27 guesses a day for all unknown devices together, and 3 more on every later day. Each known device has its own count with the same steps.
+- `new_logins` is how often a new login gives another round, as for the PIN. For the count, the list of delays is written out: `10s, 10s, 0, 10s, 10s, 0, 10s, 10s`, 3 tries per delay, then `final`. The login ends at every 9th wrong code, and after the list at every 3rd.
+- The first code of a new authenticator is counted in the same way, so wrong codes end that login too.
+- Two logins at once share the count. When one of them ends at the 9th wrong code, the other can go on with try 10.
+
+**Recovery code.** A wrong one is 401 `MFA-INVALID`. After 5 wrong ones no code is checked for 10 minutes, after 10 for 1 hour, then for 24 hours after every 5 more: 429 `MFA-RATE-LIMITED`. The wrong code that starts a wait has `meta.retry_after`, and the person gets the notice `step_blocked`. Wrong recovery codes never end the login.
 
 ## When is MFA asked?
 
@@ -114,7 +137,7 @@ The answer is 202, or 204 for a PIN. The ticket stays the same. A method that is
 |---|---|
 | 1 | Over 30 days, with new logins in between, no more than 12 wrong PINs a day are checked |
 | 2 | Wrong PINs in a login end only that login, never a session |
-| 3 | An authenticator code or recovery code works once, also when sent many times at once |
+| 3 | An authenticator code or recovery code works once, also when sent many times at once. Over new logins, no more than 27 wrong authenticator codes are checked before 24 hours pass |
 | 4 | The examples of RFC 6238 give the right codes |
 | 5 | Planned: one correct and one wrong signature of a device lock are refused |
 | 6 | A method is never added without the code by message when an address exists. If it can't be sent, setup is refused |

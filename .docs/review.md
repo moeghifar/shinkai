@@ -50,6 +50,7 @@ These are known and accepted.
 | **Notices go to one mailbox** | NIST wants at least two addresses. Whoever reads the mailbox can delete the notice | your app also tells the person, with `OnEvent` |
 | **The lookup key can't be replaced** | OIDC links and recovery codes can't be calculated again from what is stored | it is encrypted with the master key |
 | **A stranger can lock a method for new devices** | NIST wants a method disabled after 100 wrong tries in a row, and `lock_after` does that. Somebody who only knows your address can reach 100 in about 4 days for the password, and in about 7 days for a code by message. Known devices keep working | `Unlock`, or `"lock_after": 0` if you prefer waits that never end |
+| **Two logins at once share the count of the authenticator** | when the 9th wrong code ends one login, another open login of the same account goes on with try 10 without a wait. The number of guesses stays the same: 27, then 3 a day | nothing to do |
 | **A block can come too early on an overloaded server** | a password try that ends as `LOGIN-BUSY` is taken back, but a block that it helped to start stays. So a block can come before the 10th checked password. It is too strict, never too loose | known devices have their own count and some hashing places of their own; `Unlock` |
 | **PIN with a code by email** | by NIST, 6 digits are not a password | add MFA |
 | **Provider taken over**, with `join` (OIDC, not built yet) | it can open accounts with an email in `trusted_email_domains` | `refuse`, or MFA for everybody |

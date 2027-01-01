@@ -19,7 +19,7 @@ Standards read: OWASP ASVS 5.0, NIST SP 800-63B-4, the OWASP Cheat Sheets (CSRF,
 | **TLS** | everything encrypted | TLS in the service or in your proxy. A warning when it listens without TLS outside the local machine. A database on another machine needs `sslmode=verify-full` | met; without TLS it warns, it does not refuse |
 | **Passwords** | 15 characters as the only step, no symbol rules, long ones allowed, a blocklist | at least 15 characters, at most 256 bytes, Unicode normalised, about 22,000 common passwords and your own list refused | met, except the points below |
 | **Password storage** | slow salted hash | PBKDF2-SHA256 with 600,000 rounds, by config also PBKDF2-SHA384 or scrypt; the hash is encrypted again with a key that is not in the table | met (ASVS 11.4.2) |
-| **Wrong tries** | slow down, then disable after 100 in a row | counted before the check, per method; growing waits; lock at `lock_after` (100). A device you used before has its own count | met |
+| **Wrong tries** | slow down, then disable after 100 in a row | counted before the check, per method; growing waits; wrong PINs and authenticator codes also end the login; lock at `lock_after` (100). A device you used before has its own count | met |
 | **Codes by message** | random, short life, few tries, limited sending | 6 digits, 10 minutes by email and 5 by phone, 5 tries per code, one sending place per address with waits from 70 s to 1 h | met |
 | **Authenticator app** | TOTP, a code works once, small time window | 30 s, one step back, each code once, secret encrypted | met |
 | **Recovery codes** | random, stored as hashes, one use | 10 codes, hashed, each once | met; no new set yet |

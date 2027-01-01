@@ -784,6 +784,7 @@ curl -X POST http://localhost:55488/v1/login/step \
 ```
 ```http
 HTTP/1.1 401 Unauthorized
+Retry-After: 1
 
 {
   "errors": [
@@ -791,7 +792,10 @@ HTTP/1.1 401 Unauthorized
       "id": "gpA7Kym0…",
       "status": "401",
       "code": "PIN-INVALID",
-      "title": "The PIN is wrong"
+      "title": "The PIN is wrong",
+      "meta": {
+        "retry_after": 1
+      }
     }
   ]
 }
@@ -824,7 +828,7 @@ Retry-After: 1
 }
 ```
 
-After a wrong PIN there is a short wait. `Retry-After` says how long.
+After a wrong PIN there is a short wait. `Retry-After` says how long, already in the answer to the wrong PIN.
 
 **Step 4. The right PIN, after the wait.**
 

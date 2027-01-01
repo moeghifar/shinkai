@@ -87,7 +87,7 @@ So one address never has more than 2 rows. A stranger can only disturb `open`. A
 | `pin_added` | the first PIN is set | on, needed |
 | `oidc_linked` | planned: a provider is joined to an existing account | on, needed |
 | `recovery_code_used` | a recovery code is accepted | on, needed |
-| `step_blocked` | the authenticator or recovery code gets blocked, or wrong PINs end a login. Somebody already passed the first step | on |
+| `step_blocked` | wrong PINs or authenticator codes end a login, or the recovery code gets blocked. Not for the short waits of the authenticator. Somebody already passed the first step | on |
 | `new_device` | a login is complete on a device not seen before. Not for the first login of an account | on |
 
 | Setting | Meaning |

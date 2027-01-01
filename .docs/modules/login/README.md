@@ -132,6 +132,7 @@ The header `Device-Signature` signs the whole body with this key: see [Device si
 
 - An identifier that fits no login field goes on as an unknown address, so it is 401 and not 400.
 - **What a wrong password counts:** one try for the address (or for this device, if it is known) and one failure for the IP. A block of a minute or more for unknown devices is also noted on the account, only to show it. Nothing decides with that note.
+- **A right password is free.** For an active account it gives back its own try, in the count of the address (or of this device) and in the requests of this IP for this identifier. So any number of right passwords in a minute pass. It clears nothing: the wrong tries of others stay counted, and a stranger sees no change. A right password for an account that is not active keeps its try, like a wrong one.
 - `LOGIN-STEP-UNAVAILABLE` means that the password was right, but a needed step is not possible for this account, for example no verified email.
 - The limits per IP are in the memory of each server. A refused request isn't counted there, so the seconds in the answer are true.
 
@@ -231,7 +232,7 @@ For `phone_otp`, `channel` is optional: without it the channel of the first step
 |---|---|---|
 | 9 | only before the first step is proven, and only for unknown devices: wrong tries of this IP | 429 `LOGIN-RATE-LIMITED` |
 | 10 | count the try. A new PIN is not a guess and isn't counted | 429 `LOGIN-RATE-LIMITED`, `PIN-RATE-LIMITED` or `MFA-RATE-LIMITED` |
-| 11 | check it. **A code must belong to this login or to the account of this ticket** | 401 `LOGIN-CODE-INVALID`, `PIN-INVALID`, `PIN-LOCKED` or `MFA-INVALID`; 400 `PIN-VALIDATION` for a new PIN; 503 `LOGIN-BUSY` if no place for hashing gets free |
+| 11 | check it. **A code must belong to this login or to the account of this ticket** | 401 `LOGIN-CODE-INVALID`, `PIN-INVALID`, `PIN-LOCKED`, `MFA-INVALID` or `MFA-LOCKED`; 400 `PIN-VALIDATION` for a new PIN; 503 `LOGIN-BUSY` if no place for hashing gets free |
 | 12 | in one transaction: lock the login row, then the account, check status and `login_version`, **check again that this method is still needed** | 401 `LOGIN-EXPIRED`; before the first proven step `LOGIN-CODE-INVALID` |
 | 13 | use up the code, or store the new PIN or method, then read the account again. Give the try back | 401 `MFA-INVALID` if another request used the code first |
 | 14 | what is still missing? | 202 with a new ticket, the old one is dead; 403 `LOGIN-STEP-UNAVAILABLE`; or create the session |
@@ -241,7 +242,8 @@ For `phone_otp`, `channel` is optional: without it the channel of the first step
 - **The lock and the read are two statements.** With one, PostgreSQL would show the other tables as they were before the wait for the lock.
 - Step 12 asks again what is needed, because two requests can prove two steps at the same moment, or the account got a new method meanwhile.
 - Until the first step is proven, every refused code also counts as one failure of the IP.
-- A wrong try leaves the ticket as it is. Only `PIN-LOCKED` and `LOGIN-EXPIRED` mean: start again.
+- A wrong try leaves the ticket as it is. Only `PIN-LOCKED`, `MFA-LOCKED` and `LOGIN-EXPIRED` mean: start again.
+- A wrong PIN, authenticator or recovery code that starts a wait says so: `PIN-INVALID` or `MFA-INVALID` with `meta.retry_after`. These steps come only after a proven first step.
 - The ticket lasts 15 minutes from the last correct step, at most 1 hour in total.
 - **`login_version`** goes up when an identifier is verified, a PIN or MFA method is added or removed, and when all sessions are ended. New passwords, status changes and OIDC links will do the same when they are built. Every other running login of the account then ends. If a login makes the change itself, it compares the old number, raises it and writes the new one into its own row, all in one transaction. A block or a rehash doesn't raise it. So a removed method or an old PIN can't finish a login.
 
@@ -255,7 +257,7 @@ For `phone_otp`, `channel` is optional: without it the channel of the first step
 | `POST /login`, password | account | count the try. Correct: one transaction. Wrong: one more write only when a block starts |
 | `POST /login`, code | account | one transaction: login row, sending place, code |
 | `/login/challenge` | login row; account; the address, if there is one to send to | one transaction: lock the login row, sending place, code |
-| `/login/step` | login row; account; for an authenticator its secret, for a new PIN the values of the person | count the try (two counts for a code by message), then one transaction if it is correct. If wrong PINs end the login or an MFA block starts, one transaction for that and the notice |
+| `/login/step` | login row; account; for an authenticator its secret, for a new PIN the values of the person | count the try (two counts for a code by message), then one transaction if it is correct. If wrong PINs or authenticator codes end the login, or a block of the recovery code starts, one transaction for that and the notice |
 | `/login/setup` | login row; account | for an authenticator one transaction; for a PIN nothing |
 
 - What is refused before the ticket or the account is read costs no query: website, JSON, method, first signature, limits per IP.
@@ -318,7 +320,7 @@ These are the statements of the default store for PostgreSQL. **Times:** `now()`
 | `$6` | `reset_after` |
 | `$7` | `lock_after`; 0 = never |
 
-For the PIN, `$3` is 1 and `$4` is the written-out list from [PIN](pin-and-mfa.md#pin). `BLOCK` stands for the same text in both places:
+For the PIN, `$3` is 1 and `$4` is the written-out list from [PIN](pin-and-mfa.md#pin). The authenticator has a written-out list too, see [Wrong codes](pin-and-mfa.md#wrong-codes). `BLOCK` stands for the same text in both places:
 
 ```sql
 -- BLOCK: when the block of try n ends, counted from time c

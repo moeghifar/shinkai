@@ -55,7 +55,7 @@ The server keeps the state of each login. You read it from the last answer:
 | **6. New PIN needed** | 202, `setup`, `pin` | `/step` with the new PIN | read the answer |
 | **7. Authenticator missing** | 202, `setup`, `mfa_authenticator` | **`/setup`**, show the QR code, then `/step` with the code from the app | state 8: this is always the last step |
 | **8. Signed in** | **200** | your app, `GET /v1/session` | state 1, when the session ends |
-| **Ended** | 401 `LOGIN-EXPIRED` or `PIN-LOCKED` | `/login` | start again |
+| **Ended** | 401 `LOGIN-EXPIRED`, `PIN-LOCKED` or `MFA-LOCKED` | `/login` | start again |
 
 **"Read the answer"** means: a 202 is again one of the states 2 to 7, a 200 is state 8. Which one follows depends on your config and on the person, so don't build a fixed order into your app.
 
@@ -311,9 +311,9 @@ Every error looks like this, as `application/vnd.api+json`. Decide by `code`; `t
 | `code` | What to do | Ticket |
 |---|---|---|
 | `LOGIN-INVALID` | "Email or password is wrong". Ask again | none yet |
-| `LOGIN-CODE-INVALID`, `PIN-INVALID`, `MFA-INVALID` | ask again. A code by message allows 5 tries by default, then send a new one | still works |
+| `LOGIN-CODE-INVALID`, `PIN-INVALID`, `MFA-INVALID` | ask again. A code by message allows 5 tries by default, then send a new one. If `PIN-INVALID` or `MFA-INVALID` has `meta.retry_after`, wait that many seconds first | still works |
 | `PIN-VALIDATION` | the new PIN is too simple: ask for another one | still works |
-| `LOGIN-EXPIRED`, `PIN-LOCKED` | start again with `/login` | dead |
+| `LOGIN-EXPIRED`, `PIN-LOCKED`, `MFA-LOCKED` | start again with `/login`. After 9 wrong authenticator codes or 4 wrong PINs the login ends | dead |
 | any 429 | wait `Retry-After` seconds. Without that header, only your support can help | still works until it expires |
 | `LOGIN-BUSY` | try the same call again after a moment | still works |
 | `LOGIN-STEP-UNAVAILABLE` | this person can't do the step, for example without a verified email: show your support | can't go on |

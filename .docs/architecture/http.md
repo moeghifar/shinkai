@@ -87,12 +87,13 @@ Programs decide with `code`. `title` follows the language of the person.
 | `LOGIN-BUSY` | 503 | too many logins at the same moment. The try isn't counted, and there is no `Retry-After` |
 | `LOGIN-FAILED` | 500 | our fault |
 | `ORIGIN-FORBIDDEN` | 403 | request from another website |
-| `PIN-INVALID` | 401 | wrong PIN |
+| `PIN-INVALID` | 401 | wrong PIN. With `meta.retry_after` when this wrong PIN started a wait |
 | `PIN-RATE-LIMITED` | 429 | waiting time |
 | `PIN-LOCKED` | 401 | this login ended, start again |
 | `PIN-VALIDATION` | 400 | new PIN too simple, or wrong length |
-| `MFA-INVALID` | 401 | in a later step: wrong authenticator or recovery code, passkey or device lock |
-| `MFA-RATE-LIMITED` | 429 | too many wrong MFA codes |
+| `MFA-INVALID` | 401 | in a later step: wrong authenticator or recovery code, passkey or device lock. With `meta.retry_after` when this wrong code started a wait |
+| `MFA-RATE-LIMITED` | 429 | too many wrong MFA codes: waiting time. The ticket stays |
+| `MFA-LOCKED` | 401 | too many wrong authenticator codes: this login ended, start again |
 | `MFA-REQUIRED` | 403 | a page of your app needs AAL2 |
 | `ACCOUNT-VALIDATION`, `ACCOUNT-NOT-FOUND`, `ACCOUNT-FAILED` | 400, 404, 500 | only from the Go functions for accounts |
 | `OIDC-FAILED` | 401 | provider refused, or its answer isn't valid. All `OIDC-` codes come with OIDC, not built yet |
@@ -103,6 +104,7 @@ Programs decide with `code`. `title` follows the language of the person.
 | `SESSION-FAILED` | 500 | our fault; never treated as signed in |
 
 - With 429, `meta.retry_after` is the number of seconds to wait; the `Retry-After` header has the same number. A block that only your app can end has neither.
+- 401 `PIN-INVALID` and `MFA-INVALID` have the same two when this wrong try started a wait: the next try before that time gets the 429. They come only after a proven first step, so they tell nothing about an address.
 - Some answers come from xttp and not from Shinkai, with codes such as `HTTP-429`: unknown paths, a body above Fiber's own limit, and xttp's limit of 100 requests a second per IP. The standalone service switches that last limit off.
 - Unknown address, wrong password and suspended account look the same, see [What is hidden](security.md#what-is-hidden).
 - New codes and fields may appear later. A client treats an unknown code by its status.
