@@ -15,6 +15,8 @@
 | By | email, SMS, WhatsApp | email |
 | Holds a secret | yes | never |
 
+Nothing is sent without `sk.Run(ctx)`: its workers send the messages. The standalone service starts it itself.
+
 ## Codes
 
 **Codes** go by email, SMS or WhatsApp. Two things are kept apart:
@@ -29,6 +31,7 @@
 ```
 code = HMAC-SHA256(server key, "shinkai/v1/otp" + purpose + address hash + salt + time), as 6 digits
 ```
+`digits` can be 6 to 8. The time counts in microseconds, as PostgreSQL stores it.
 | Part | From | Why |
 |---|---|---|
 | server key | an own key for codes in `shinkai_keys`, encrypted with the master key. It can be replaced at any time; codes on their way then stop working | who steals the database has every salt and time. Without this key they could calculate all codes |
@@ -38,8 +41,8 @@ code = HMAC-SHA256(server key, "shinkai/v1/otp" + purpose + address hash + salt 
 To check, the server calculates the code again and compares. The worker calculates it the same way when it sends, so two workers send the same code. This is the idea of an authenticator app (TOTP), but with the exact time of the request: with fixed 10-minute steps, a code sent at the end of a step would live for seconds only.
 
 - A code is dead after one correct use, after `tries_per_code` wrong tries, after `ttl`, and when the same login asks for a new one. `ttl` starts with the request, also while the message waits.
-- Every try is counted before it is compared, for the code and for the address ([Limits](../../architecture/security.md#limits)). A try in a login without a living code is refused and counts nothing.
-- **The first try of each code is never refused by a block of the address.** Otherwise a stranger could use up the tries and kill the code you just received. The price: at most 58 guesses on one address on the first day and 38 on each day after, instead of 30 and 10, each with a chance of 1 in 1,000,000.
+- Every try is counted before it is compared, for the code and for the address ([Limits](../../architecture/security.md#limits)). A try in a login without a living code is refused with 401 `LOGIN-CODE-INVALID` and counts nothing for the address. These counts are written outside the transaction of the login, so they stay, whatever fails later.
+- **After a proven step, the first try of each code is not refused by a block of the address.** Example: you gave the right password on a new phone, and the next step is a code by email. A stranger who used up the tries of your address can't kill the code you just received. A wrong first try still counts, so these tries end at `lock_after` too. Once the method is locked there is no free try. **As a first step there is no such exception:** every new code would be a free guess for anyone who knows the address. So with a code as the only step, one address gets at most 30 guesses on the first day and 10 on each day after, each with a chance of 1 in 1,000,000, and after 100 wrong tries in a row the method is locked ([Throttle](../../architecture/configuration.md#throttle)).
 
 ### How flooding is stopped
 
@@ -47,7 +50,7 @@ To check, the server calculates the code again and compares. The worker calculat
 2. After an accepted request the place is closed for `resend_after`: 70 seconds, then 2, 5, 15 minutes, then 1 hour each time. Asking earlier sends nothing, stores nothing in the queue and doesn't make the wait longer. The answer says how long to wait.
 3. A stranger asking all day causes at most 28 mails, and never closes the place for more than 1 hour at a time. **In `proven` (below), a correct code starts the waits again** at 70 seconds, so people who log in often are not slowed down. In `open` it doesn't: a stranger would see from the shorter wait that the address has an account.
 4. `per_day` is the last border. For email, the waits stay below it. For SMS and WhatsApp it is 5, because each costs money. **So 5 requests can close `open` for that number for the rest of the day.**
-5. Above that: 10 requests for a code a minute per IP, and `max_per_minute` for the whole server. A message has one place and at most 70 seconds: all tries together must fit into the first `resend_after`, checked at start: number of tries × `send_timeout`, which includes connecting, plus the pauses in `retry_after`. By default 3 × 15 + 5 + 15 = 65 seconds. After that it counts as failed, and the person can ask again. A worker finishes only the message it started.
+5. Above that: 10 requests for a code a minute per IP, and `max_per_minute` for each server. The last quarter of `max_per_minute` is kept for codes from `proven`. A message has one place and at most 70 seconds: all tries together must fit into the first `resend_after`, checked at start: number of tries × `send_timeout`, which includes connecting, plus the pauses in `retry_after`. By default 3 × 15 + 5 + 15 = 65 seconds. After that it counts as failed, and the person can ask again. A worker finishes only the message it started.
 6. Unknown addresses take a place in the same way, so answers and waits look the same. Nothing is sent.
 
 ### Two places, `open` and `proven`
@@ -56,18 +59,22 @@ With only one, a stranger who knows your email could always take it just before 
 
 | Place | Used by |
 |---|---|
-| `open` | first steps from unknown devices, and codes for an OIDC join or new account. Anybody can ask |
+| `open` | first steps from unknown devices, and planned: codes for an OIDC join or new account. Anybody can ask |
 | `proven` | after a correct first step, and first steps from a known device |
 
-So one address never has more than 2 rows. A stranger can only disturb `open`. A code that you already have keeps working for its first try, whatever the stranger does.
+So one address never has more than 2 rows. A stranger can only disturb `open`. A code that you asked for after a proven step keeps working for its first try, whatever the stranger does.
 
 ## Sending
 
 - Settings: `methods.email_otp` and `methods.phone_otp` for the code, `delivery` for sending.
-- SMTP only with encryption. API only with `https` and without redirects.
+- SMTP only with encryption. API only with `https` and without redirects: a redirect would carry the code and the key somewhere else.
+- Every try of one message has the same id (`Message-ID`, `Idempotency-Key`), so a provider can drop a repeated one.
+- An error in the log never has the text of the provider's answer, because that often repeats the address.
+- A mail server that refuses our login or sender is tried again, because this is a mistake in the setup. A final refusal of the receiver or of the mail itself is not tried again.
+- A stop of the service doesn't cut a message in half: a message that was started is finished first.
 - Templates per purpose and language: `login/id.subject.txt`, `login/id.txt`, `login/id.html`, `login/id.sms.txt`. English and Indonesian are built in, your own files replace them. All are checked at start.
-- **Language:** a `locale` from the client is used only if it is in `i18n.locales`. Otherwise the default is used, with the same answer. So it can't choose a file or change the request to a provider. Values go into that request as JSON values, never as text pasted into text.
-- **Purposes:** `login` is a code as a step of a login. `confirm` is the code before a PIN or MFA method is added ([Adding a method](../login/pin-and-mfa.md#adding-a-missing-pin-or-mfa-method)), and before an OIDC join or new account ([OIDC](../login/oidc.md)). `verify` is for later.
+- **Language:** a `locale` from the client is used only if it is in `i18n.locales`. Otherwise the default is used, with the same answer. Without a `locale` from the client, the language of the account is used. So it can't choose a file or change the request to a provider. Values go into that request as JSON values, never as text pasted into text.
+- **Purposes:** `login` is a code as a step of a login. `confirm` is the code before a PIN or MFA method is added ([Adding a method](../login/pin-and-mfa.md#adding-a-missing-pin-or-mfa-method)), and will be used before an OIDC join or new account ([OIDC](../login/oidc.md), planned). `verify` is for later: its templates exist, but nothing sends it yet.
 - Every message with a code says what the code is for, and never to give it to anyone.
 
 ## Notices
@@ -78,9 +85,9 @@ So one address never has more than 2 rows. A stranger can only disturb `open`. A
 |---|---|---|
 | `mfa_added` | an MFA method becomes active | on, needed |
 | `pin_added` | the first PIN is set | on, needed |
-| `oidc_linked` | a provider is joined to an existing account | on, needed |
+| `oidc_linked` | planned: a provider is joined to an existing account | on, needed |
 | `recovery_code_used` | a recovery code is accepted | on, needed |
-| `step_blocked` | authenticator or recovery code gets blocked, or wrong PINs end a login. Somebody already passed the first step | on |
+| `step_blocked` | the authenticator or recovery code gets blocked, or wrong PINs end a login. Somebody already passed the first step | on |
 | `new_device` | a login is complete on a device not seen before. Not for the first login of an account | on |
 
 | Setting | Meaning |
@@ -113,13 +120,13 @@ So one address never has more than 2 rows. A stranger can only disturb `open`. A
 
 **Why codes and not links?** A code works only in the browser or app that asked for it, and mail scanners open links before the person does.
 
-**If sending fails**, a change stays and a login goes on, except where the code itself is the step. `sent` means that the mail server took the message. Shinkai can't see whether it arrived.
+**If sending fails**, a change stays and a login goes on, except where the code itself is the step. In the table, the status `sent` means that the mail server took the message. Shinkai can't see whether it arrived. **In an answer, `"sent": true` means only that the request was accepted:** the message goes out a moment later, and for an unknown address nothing goes out.
 
 ## Queries
 
 The order inside a transaction is always: login, account, sending place.
 
-**1. Take the sending place.** No row back means: closed. Then nothing changes.
+**1. Take the sending place.** No row back means: closed. Then nothing changes, and a second query reads how long it stays closed.
 
 | Parameter | Meaning |
 |---|---|
@@ -127,88 +134,116 @@ The order inside a transaction is always: login, account, sending place.
 | `$3`, `$4` | account (or NULL), hash of the ticket |
 | `$5`, `$6` | channel, purpose |
 | `$7`, `$8`, `$9` | encrypted address (NULL = unknown, nothing is sent), its key, language |
-| `$10` | the time of the database, the same as in query 2 |
-| `$11`, `$12` | `resend_after`, `per_day` |
+| `$10`, `$11` | `resend_after`, `per_day` |
 
 ```sql
 INSERT INTO shinkai_otp AS o (lookup_hash, lane, account_id, ticket_hash, channel, purpose, address, key_id, locale,
     status, next_at, requested_at, resend_at, day_start, day_sends)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $7::text IS NULL THEN 'skipped' ELSE 'waiting' END,
-    $10, $10, $10::timestamptz + ($11::interval[])[1], $10, 1)
+SELECT $1, $2, $3, $4, $5, $6, $7::text, $8, $9, CASE WHEN $7::text IS NULL THEN 'skipped' ELSE 'waiting' END,
+    c, c, c + ($10::interval[])[1], c, 1
+FROM (SELECT clock_timestamp() AS c) x
 ON CONFLICT (lookup_hash, lane) DO UPDATE SET
     account_id = excluded.account_id, ticket_hash = excluded.ticket_hash, channel = excluded.channel,
     purpose = excluded.purpose, address = excluded.address, key_id = excluded.key_id, locale = excluded.locale,
-    status = excluded.status, send_tries = 0, last_error = NULL, next_at = $10, requested_at = $10,
-    day_start = CASE WHEN o.day_start + interval '24h' <= $10 THEN $10 ELSE o.day_start END,
-    day_sends = CASE WHEN o.day_start + interval '24h' <= $10 THEN 1 ELSE o.day_sends + 1 END,
-    resend_at = $10::timestamptz + ($11::interval[])[
-        CASE WHEN o.day_start + interval '24h' <= $10 THEN 1 ELSE least(o.day_sends + 1, cardinality($11::interval[])) END]
-WHERE o.resend_at <= $10 AND (o.day_sends < $12 OR o.day_start + interval '24h' <= $10)
-RETURNING 1;
+    status = excluded.status, send_tries = 0, last_error = NULL,
+    next_at = excluded.next_at, requested_at = excluded.requested_at,
+    day_start = CASE WHEN o.day_start + interval '24h' <= excluded.requested_at THEN excluded.requested_at ELSE o.day_start END,
+    day_sends = CASE WHEN o.day_start + interval '24h' <= excluded.requested_at THEN 1 ELSE o.day_sends + 1 END,
+    resend_at = excluded.requested_at + ($10::interval[])[CASE WHEN o.day_start + interval '24h' <= excluded.requested_at
+        THEN 1 ELSE least(o.day_sends + 1, cardinality($10::interval[])) END]
+WHERE o.resend_at <= excluded.requested_at
+    AND (o.day_sends < $11::int OR o.day_start + interval '24h' <= excluded.requested_at)
+RETURNING o.requested_at, ceil(extract(epoch FROM
+    greatest(o.resend_at, CASE WHEN o.day_sends >= $11::int THEN o.day_start + interval '24h' END) - o.requested_at))::int;
 ```
 
-**2. Start the code, in the same transaction.** `$2` time, `$3` new salt, `$4` hash of the address, `$5` channel, `$6` language.
+**2. Start the code, in the same transaction.** `$2` is the time from query 1, `$3` new salt, `$4` hash of the address, `$5` channel, `$6` language.
 
 ```sql
-UPDATE shinkai_logins SET code_at = $2, code_salt = $3, code_tries = 0,
-    lookup_hash = $4, channel = $5, locale = $6
-WHERE ticket_hash = $1;
+UPDATE shinkai_logins SET code_at = $2, code_salt = $3, code_tries = 0, lookup_hash = $4, channel = $5, locale = $6
+WHERE ticket_hash = $1 AND expires_at > clock_timestamp();
 ```
 
-**3. Count a try and get salt and time.** `$2` is `ttl` in seconds, `$3` is `tries_per_code`. No row back means: no living code. Then the try is counted for the address ([login, query 1](../login/README.md#queries)), and only then the code is calculated and compared. If the address is blocked, only a code with `code_tries = 1` is still compared.
+**3. Count a try and get salt and time.** `$2` is `ttl`, `$3` is `tries_per_code`. No row back means: no living code. Then the try is counted for the address ([login, query 1](../login/README.md#queries)), and only then the code is calculated and compared. If the address is blocked, only a code with `code_tries = 1` in a login with a proven step is still compared.
 
 ```sql
 UPDATE shinkai_logins SET code_tries = code_tries + 1
-WHERE ticket_hash = $1 AND code_at > now() - make_interval(secs => $2) AND code_tries < $3
-RETURNING code_salt, code_at, code_tries;
+WHERE ticket_hash = $1 AND expires_at > clock_timestamp() AND code_at > clock_timestamp() - $2::interval AND code_tries < $3::int
+RETURNING code_salt, code_at, code_tries, lookup_hash;
 ```
 
-**4. A worker ends its message.** If a newer request took the place, nothing changes.
+**4. A worker takes a code.** `$1` is `lease`: after it, another worker may take over. `$2` is 24 hours: an older request is not sent.
 
 ```sql
-UPDATE shinkai_otp SET status = 'sent'
-WHERE lookup_hash = $1 AND lane = $2 AND ticket_hash = $3 AND requested_at = $4 AND status = 'sending';
+WITH q AS (
+    SELECT lookup_hash, lane FROM shinkai_otp
+    WHERE status IN ('waiting', 'sending') AND next_at <= now()
+    ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE shinkai_otp o SET
+    status = CASE WHEN requested_at < clock_timestamp() - $2::interval THEN 'failed' ELSE 'sending' END,
+    next_at = clock_timestamp() + $1::interval, send_tries = send_tries + 1
+FROM q WHERE o.lookup_hash = q.lookup_hash AND o.lane = q.lane
+RETURNING o.status, o.lookup_hash, o.lane, o.ticket_hash, o.channel, o.purpose, coalesce(o.address, ''), o.locale,
+    o.account_id, o.send_tries, o.requested_at, o.next_at;
 ```
 
-**5. Note an event for a notice**, in the same transaction as the change. `$8` is `repeat_after`, `$9` is `per_day`.
+Salt and time come from the login row in a second query. In one statement, the worker could get a request that is newer than its view of the logins. If the login has ended, used its code or asked for a newer one, nothing is sent, because this code can't work any more.
+
+**5. A worker ends its message.** `$6` is the new status, `$7` the kind of error, `$8` the pause before the next try. If a newer request took the place, or another worker took over, nothing changes. Put back without an error means that nothing was tried, so it doesn't count.
+
+```sql
+UPDATE shinkai_otp SET status = $6::text, last_error = nullif($7::text, ''),
+    next_at = CASE WHEN $6::text = 'waiting' THEN clock_timestamp() + $8::interval ELSE next_at END,
+    send_tries = CASE WHEN $6::text = 'waiting' AND $7::text = '' THEN greatest(send_tries - 1, 0) ELSE send_tries END
+WHERE lookup_hash = $1 AND lane = $2 AND ticket_hash = $3 AND requested_at = $4 AND status = 'sending' AND next_at = $5;
+```
+
+**6. Note an event for a notice**, in the same transaction as the change. `$8` is `repeat_after`, `$9` is `per_day`. After `failed`, `first_at` starts again; otherwise the next event would be too old at once.
 
 ```sql
 INSERT INTO shinkai_notices AS s (lookup_hash, name, account_id, address, key_id, locale, detail,
     events, first_at, status, next_at, day_start)
-VALUES ($1, $2, $3, $4, $5, $6, $7, 1, now(), 'waiting', now(), now())
+SELECT $1, $2, $3, $4, $5, $6, nullif($7::text, ''), 1, c, 'waiting', c, c FROM (SELECT clock_timestamp() AS c) x
 ON CONFLICT (lookup_hash, name) DO UPDATE SET
     account_id = excluded.account_id, address = excluded.address, key_id = excluded.key_id,
     locale = excluded.locale, detail = excluded.detail, events = s.events + 1,
-    first_at = CASE WHEN s.events = 0 THEN now() ELSE s.first_at END,
+    first_at = CASE WHEN s.events = 0 OR s.status = 'failed' THEN excluded.first_at ELSE s.first_at END,
     status = CASE WHEN s.status = 'sending' THEN 'sending' ELSE 'waiting' END,
     send_tries = CASE WHEN s.status IN ('sent', 'failed') THEN 0 ELSE s.send_tries END,
     next_at = CASE WHEN s.status IN ('waiting', 'sending') THEN s.next_at
-        WHEN s.day_sends >= $9 AND s.day_start + interval '24h' > now() THEN s.day_start + interval '24h'
-        ELSE greatest(now(), s.last_sent_at + $8::interval) END;
+        ELSE greatest(excluded.first_at, s.last_sent_at + $8::interval,
+            CASE WHEN s.day_sends >= $9::int THEN s.day_start + interval '24h' END) END;
 ```
 
-**6. A worker takes a notice.** `$1` is `lease`. After it, another worker may take over.
+**7. A worker takes a notice.** `$1` is `lease`.
 
 ```sql
-UPDATE shinkai_notices s
-SET status = 'sending', next_at = clock_timestamp() + $1::interval, send_tries = send_tries + 1
-WHERE (lookup_hash, name) IN (
+WITH q AS (
     SELECT lookup_hash, name FROM shinkai_notices
-    WHERE status IN ('waiting', 'sending') AND next_at <= now()
-    ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-RETURNING lookup_hash, name, address, key_id, locale, detail, events, first_at, next_at;
+    WHERE status IN ('waiting', 'sending') AND next_at <= now() AND events > 0
+    ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
+)
+UPDATE shinkai_notices s
+SET status = 'sending', next_at = clock_timestamp() + $1::interval, send_tries = least(send_tries, 32766) + 1
+FROM q WHERE s.lookup_hash = q.lookup_hash AND s.name = q.name
+RETURNING s.lookup_hash, s.name, s.account_id, s.address, s.locale, coalesce(s.detail, ''), s.events, s.send_tries,
+    s.first_at, s.next_at;
 ```
 
-**7. The notice is sent.** `$3` is the number of events in the mail and `$4` the `next_at` from query 6. Events that came meanwhile stay for the next mail. `$5` is `repeat_after`, `$6` is `per_day`.
+**8. The notice is sent.** `$3` is the number of events in the mail and `$4` the `next_at` from query 7. Events that came meanwhile stay for the next mail. `$5` is `repeat_after`, `$6` is `per_day`.
 
 ```sql
 UPDATE shinkai_notices s SET
-    events = s.events - $3, first_at = now(), last_sent_at = now(), send_tries = 0,
-    day_start = CASE WHEN day_start + interval '24h' <= now() THEN now() ELSE day_start END,
-    day_sends = CASE WHEN day_start + interval '24h' <= now() THEN 1 ELSE day_sends + 1 END,
-    status = CASE WHEN s.events > $3 THEN 'waiting' ELSE 'sent' END,
-    next_at = CASE WHEN s.day_sends + 1 >= $6 AND s.day_start + interval '24h' > now()
-        THEN greatest(now() + $5::interval, s.day_start + interval '24h') ELSE now() + $5::interval END
+    events = s.events - $3::int, first_at = c, last_sent_at = c, send_tries = 0, last_error = NULL,
+    day_start = d.start, day_sends = d.sends,
+    status = CASE WHEN s.events > $3::int THEN 'waiting' ELSE 'sent' END,
+    next_at = greatest(c + $5::interval, CASE WHEN d.sends >= $6::int THEN d.start + interval '24h' END)
+FROM (
+    SELECT c, CASE WHEN n.day_start + interval '24h' <= c THEN c ELSE n.day_start END AS start,
+        CASE WHEN n.day_start + interval '24h' <= c THEN 1 ELSE n.day_sends + 1 END AS sends
+    FROM shinkai_notices n, (SELECT clock_timestamp() AS c) x WHERE n.lookup_hash = $1 AND n.name = $2
+) d
 WHERE s.lookup_hash = $1 AND s.name = $2 AND s.status = 'sending' AND s.next_at = $4;
 ```
 

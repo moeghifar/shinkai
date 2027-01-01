@@ -1,0 +1,1 @@
+{{.Code}} is your code to confirm that {{.Service}} can reach you here. It works for {{.Minutes}} minute{{if ne .Minutes 1}}s{{end}}. Never give it to anyone.

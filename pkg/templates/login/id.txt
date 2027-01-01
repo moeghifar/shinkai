@@ -1,0 +1,7 @@
+Gunakan kode ini untuk masuk ke {{.Service}}:
+
+{{.Code}}
+
+Kode berlaku {{.Minutes}} menit. Jangan berikan kode ini kepada siapa pun, termasuk kami.
+
+Jika Anda tidak memintanya, abaikan pesan ini.

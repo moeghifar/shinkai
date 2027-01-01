@@ -1,0 +1,7 @@
+Login {{if .Provider}}dengan {{.Provider}}{{else}}dengan layanan lain{{end}} telah dihubungkan ke akun {{.Service}} Anda. Sekarang login itu bisa dipakai untuk masuk.
+
+Waktu: {{.Time}}{{if gt .Events 1}}. Ini kejadian pertama dari {{.Events}} kejadian.{{end}}
+
+Jika ini Anda, tidak ada yang perlu dilakukan.
+
+Jika ini bukan Anda, orang lain mungkin tahu cara masuk ke akun Anda. Segera ganti kata sandi dan minta bantuan{{if .Help}}: {{.Help}}{{else}}.{{end}}

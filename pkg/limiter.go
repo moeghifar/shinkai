@@ -1,0 +1,138 @@
+package shinkai
+
+import (
+	"crypto/sha256"
+	"net/netip"
+	"time"
+
+	"github.com/maypok86/otter/v2"
+)
+
+type limiter struct {
+	logins, codes, pairs, failures *rateCounter
+}
+
+func newLimiter(s RateLimitSettings) *limiter {
+	return &limiter{newRateCounter(s.LoginPerIP), newRateCounter(s.CodesPerIP),
+		newRateCounter(s.LoginPerIPAndIdentifier), newRateCounter(s.LoginFailuresPerIP)}
+}
+
+func (l *limiter) login(ip netip.Addr) int { return l.logins.take(ip, nil) }
+func (l *limiter) code(ip netip.Addr) int  { return l.codes.take(ip, nil) }
+func (l *limiter) pair(ip netip.Addr, identifier []byte) int {
+	return l.pairs.take(ip, identifier)
+}
+func (l *limiter) blocked(ip netip.Addr) int { return l.failures.look(ip, nil) }
+func (l *limiter) failed(ip netip.Addr)      { l.failures.add(ip, nil, true) }
+
+const countersPerKind = 100_000 / 4
+
+type rateKey struct {
+	net netip.Prefix
+	id  [sha256.Size]byte
+}
+
+type rateCounter struct {
+	max   int64
+	per   int64
+	now   func() int64
+	cache *otter.Cache[rateKey, rateHits]
+}
+
+type rateHits struct{ start, prev, cur int64 }
+
+func newRateCounter(r Rate) *rateCounter {
+	base := time.Now()
+	return &rateCounter{
+		max: int64(r.Max), per: r.Per.Milliseconds(),
+		now: func() int64 { return time.Since(base).Milliseconds() },
+		cache: otter.Must(&otter.Options[rateKey, rateHits]{
+			MaximumSize:      countersPerKind,
+			InitialCapacity:  countersPerKind,
+			ExpiryCalculator: otter.ExpiryWriting[rateKey, rateHits](2 * r.Per),
+		}),
+	}
+}
+
+func (h rateHits) at(now, per int64) rateHits {
+	switch age := now - h.start; {
+	case age >= 2*per:
+		return rateHits{start: now}
+	case age >= per:
+		return rateHits{start: h.start + per, prev: h.cur}
+	}
+	return h
+}
+
+func (h rateHits) wait(now, per, max int64) int {
+	left := h.start + per - now
+	if h.prev*left+h.cur*per <= (max-1)*per {
+		return 0
+	}
+	var ms int64
+	if h.cur < max {
+		ms = left - (max-1-h.cur)*per/h.prev
+	} else {
+		ms = left + per - (max-1)*per/h.cur
+	}
+	return int((ms + 999) / 1000)
+}
+
+func netOf(ip netip.Addr, bits int) netip.Prefix {
+	ip = ip.Unmap()
+	if ip.Is4() {
+		bits = 32
+	}
+	p, _ := ip.Prefix(bits)
+	return p
+}
+
+func (c *rateCounter) each(ip netip.Addr, id []byte, fn func(rateKey, int64) int) int {
+	k := rateKey{net: netOf(ip, 64)}
+	if id != nil {
+		k.id = sha256.Sum256(id)
+	}
+	if w := fn(k, c.max); w > 0 || !k.net.Addr().Is6() {
+		return w
+	}
+	k.net = netOf(ip, 48)
+	return fn(k, 10*c.max)
+}
+
+func (c *rateCounter) look(ip netip.Addr, id []byte) int {
+	return c.each(ip, id, func(k rateKey, max int64) int {
+		h, ok := c.cache.GetIfPresent(k)
+		if !ok {
+			return 0
+		}
+		now := c.now()
+		return h.at(now, c.per).wait(now, c.per, max)
+	})
+}
+
+func (c *rateCounter) take(ip netip.Addr, id []byte) int {
+	if w := c.look(ip, id); w > 0 {
+		return w
+	}
+	return c.add(ip, id, false)
+}
+
+func (c *rateCounter) add(ip netip.Addr, id []byte, always bool) int {
+	return c.each(ip, id, func(k rateKey, max int64) (wait int) {
+		c.cache.Compute(k, func(h rateHits, found bool) (rateHits, otter.ComputeOp) {
+			now := c.now()
+			if !found {
+				h.start = now
+			}
+			h = h.at(now, c.per)
+			if !always {
+				if wait = h.wait(now, c.per, max); wait > 0 {
+					return h, otter.CancelOp
+				}
+			}
+			h.cur++
+			return h, otter.WriteOp
+		})
+		return wait
+	})
+}

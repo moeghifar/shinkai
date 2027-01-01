@@ -1,0 +1,7 @@
+Langkah kedua untuk masuk telah ditambahkan ke akun {{.Service}} Anda{{if eq .Detail "mfa_authenticator"}}: aplikasi autentikator{{else if eq .Detail "mfa_passkey"}}: passkey{{else if eq .Detail "mfa_device_lock"}}: kunci layar perangkat{{end}}.
+
+Waktu: {{.Time}}{{if gt .Events 1}}. Ini kejadian pertama dari {{.Events}} kejadian.{{end}}
+
+Jika ini Anda, tidak ada yang perlu dilakukan.
+
+Jika ini bukan Anda, orang lain mungkin tahu cara masuk ke akun Anda. Segera ganti kata sandi dan minta bantuan{{if .Help}}: {{.Help}}{{else}}.{{end}}

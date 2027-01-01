@@ -13,6 +13,13 @@ CREATE TABLE shinkai_keys (
     wrapped    text        NOT NULL,              -- the key, encrypted with the master key
     created_at timestamptz NOT NULL DEFAULT now()
 );
+-- key_id in the other tables means a row here. No foreign keys: every new account would lock the same few rows.
+CREATE FUNCTION shinkai_keep_keys() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'shinkai_keys: without its key, encrypted data is lost for good';
+END
+$$;
+CREATE TRIGGER shinkai_keys_keep BEFORE DELETE OR TRUNCATE ON shinkai_keys EXECUTE FUNCTION shinkai_keep_keys();
 
 CREATE TABLE shinkai_accounts (
     id               uuid        PRIMARY KEY,
@@ -25,7 +32,7 @@ CREATE TABLE shinkai_accounts (
     password_hash    text,                           -- standard form, then encrypted; NULL = no password
     pin_hash         text,                           -- the same; NULL = no PIN
     pin_set_at       timestamptz,
-    key_id           bigint      NOT NULL REFERENCES shinkai_keys (id), -- the key that encrypted both hashes
+    key_id           bigint      NOT NULL, -- the key that encrypted both hashes
     session_version  integer     NOT NULL DEFAULT 1, -- goes up with a new password or status; ends all sessions
     login_version    integer     NOT NULL DEFAULT 1, -- also goes up when an identifier, PIN, MFA method or OIDC link changes; ends the other running logins
     locale           text,                           -- language of mails and messages, such as 'id'
@@ -47,7 +54,7 @@ $$;
 CREATE TABLE shinkai_identity (                   -- all values of a person, one row
     account_id uuid        PRIMARY KEY REFERENCES shinkai_accounts (id) ON DELETE CASCADE,
     data       jsonb       NOT NULL CHECK (jsonb_typeof(data) = 'object'), -- {"field": "<encrypted value>"}
-    key_id     bigint      NOT NULL REFERENCES shinkai_keys (id), -- the key that encrypted every value in data
+    key_id     bigint      NOT NULL, -- the key that encrypted every value in data
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -87,6 +94,7 @@ CREATE TABLE shinkai_attempts (
     tries        integer     NOT NULL,            -- wrong tries in a row
     banned_until timestamptz,                     -- next try allowed then; 'infinity' = until unlocked
     updated_at   timestamptz NOT NULL DEFAULT now(),
+    reset_at     timestamptz NOT NULL,            -- without another try, the row means nothing from then
     PRIMARY KEY (kind, lookup_hash)
 );
 
@@ -97,7 +105,7 @@ CREATE TABLE shinkai_factors (                    -- one row per authenticator o
     status            text        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'disabled')),
     label             text,                       -- "iPhone Budi", encrypted
     secret            text,                       -- TOTP and HOTP seed, encrypted
-    key_id            bigint      REFERENCES shinkai_keys (id), -- the key that encrypted label and secret
+    key_id            bigint, -- the key that encrypted label and secret
     public_key        bytea,                      -- passkey: COSE key; device: P-256 (65 bytes) + ML-DSA-65 (1952 bytes)
     credential_lookup bytea       UNIQUE CHECK (octet_length(credential_lookup) = 32), -- HMAC of the passkey or device key id
     params            jsonb       NOT NULL DEFAULT '{}', -- algorithm, digits, period; transports; platform
@@ -126,7 +134,7 @@ CREATE TABLE shinkai_otp (                          -- sending only: the place i
     channel      text        NOT NULL CHECK (channel IN ('email', 'sms', 'whatsapp')),
     purpose      text        NOT NULL CHECK (purpose IN ('login', 'confirm', 'verify')),
     address      text,                               -- encrypted; NULL = unknown address, nothing is sent
-    key_id       bigint      REFERENCES shinkai_keys (id), -- the key that encrypted address
+    key_id       bigint, -- the key that encrypted address
     locale       text        NOT NULL,
     status       text        NOT NULL CHECK (status IN ('waiting', 'sending', 'sent', 'failed', 'skipped')),
     send_tries   smallint    NOT NULL DEFAULT 0,     -- for this message
@@ -146,7 +154,7 @@ CREATE TABLE shinkai_notices (                      -- one row per email address
     name         text        NOT NULL CHECK (name IN ('mfa_added', 'pin_added', 'oidc_linked', 'recovery_code_used', 'step_blocked', 'new_device')),
     account_id   uuid        NOT NULL REFERENCES shinkai_accounts (id) ON DELETE CASCADE,
     address      text        NOT NULL,            -- encrypted
-    key_id       bigint      NOT NULL REFERENCES shinkai_keys (id), -- the key that encrypted address
+    key_id       bigint      NOT NULL, -- the key that encrypted address
     locale       text        NOT NULL,
     detail       text,                            -- a fixed word from Shinkai, of the newest event: 'mfa_passkey', 'oidc:google', 'web'
     events       integer     NOT NULL,            -- happened and not yet in a mail
@@ -189,7 +197,7 @@ CREATE TABLE shinkai_logins (                        -- one row per login that i
     code_at         timestamptz,                     -- the time that is part of the code; NULL = no code asked, or used up
     code_tries      smallint    NOT NULL DEFAULT 0,  -- wrong tries for this code
     secret          text,                            -- encrypted. OIDC: nonce, PKCE secret, provider user id, values to fill. Setup of a device lock: its credential_id
-    key_id          bigint      REFERENCES shinkai_keys (id),
+    key_id          bigint,
     setup_factor    uuid        REFERENCES shinkai_factors (id) ON DELETE SET NULL, -- the pending authenticator of this login only
     created_at      timestamptz NOT NULL DEFAULT now(),
     expires_at      timestamptz NOT NULL,
@@ -205,3 +213,17 @@ CREATE TABLE shinkai_devices (                       -- devices that logged in b
     last_login_at   timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, device_key_hash)
 );
+
+-- Deleting an account or a pending authenticator looks for its rows here.
+CREATE INDEX shinkai_logins_account_idx ON shinkai_logins (account_id) WHERE account_id IS NOT NULL;
+CREATE INDEX shinkai_logins_setup_idx ON shinkai_logins (setup_factor) WHERE setup_factor IS NOT NULL;
+CREATE INDEX shinkai_otp_account_idx ON shinkai_otp (account_id) WHERE account_id IS NOT NULL;
+CREATE INDEX shinkai_notices_account_idx ON shinkai_notices (account_id);
+
+-- What Purge looks for every hour. Without these it would read whole tables.
+CREATE INDEX shinkai_accounts_closing_idx ON shinkai_accounts (status_until) WHERE status = 'closing';
+CREATE INDEX shinkai_sessions_created_idx ON shinkai_sessions (created_at);
+CREATE INDEX shinkai_attempts_reset_idx ON shinkai_attempts (reset_at) WHERE banned_until IS DISTINCT FROM 'infinity';
+CREATE INDEX shinkai_factors_pending_idx ON shinkai_factors (created_at) WHERE status = 'pending';
+CREATE INDEX shinkai_otp_requested_idx ON shinkai_otp (requested_at);
+CREATE INDEX shinkai_notices_done_idx ON shinkai_notices (greatest(first_at, last_sent_at, next_at)) WHERE status IN ('sent', 'failed') OR events = 0;

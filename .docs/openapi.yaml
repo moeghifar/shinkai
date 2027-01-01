@@ -7,14 +7,59 @@ info:
 
     Programs decide with `code`. `title` is text for people. New codes and fields may appear later.
 
-    Paths are those of `sk.Mount(api.Group("/v1"))`. Refresh and logout are an outline: settled when they are built, right after the login.
+    Paths are those of `sk.Mount(api.Group("/v1"))`. OIDC, passkey and device lock are not built yet, so they are not in this file. Refresh and logout are in it only as an outline: today these paths answer 404.
+
+    Answers of the server around Shinkai are not in this file, such as 404 for an unknown path or a body above its own size limit. Their codes look like `HTTP-404`.
 servers:
 - url: /v1
 tags:
 - name: login
 - name: session
+- name: health
+  description: Only in the standalone service, not in `sk.Mount`
 security: []
 paths:
+  /livez:
+    servers:
+    - url: /
+    get:
+      operationId: livez
+      tags:
+      - health
+      summary: Does the process run?
+      description: Without `/v1`. Asks no database.
+      responses:
+        "200":
+          description: It runs
+          content:
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+                const: OK
+  /readyz:
+    servers:
+    - url: /
+    get:
+      operationId: readyz
+      tags:
+      - health
+      summary: Can it take requests?
+      description: Without `/v1`. Gives the result of the last database check, which runs every 2 seconds.
+      responses:
+        "200":
+          description: The database answers
+          content:
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+                const: OK
+        "503":
+          description: The database doesn't answer, or the service is stopping
+          content:
+            text/plain; charset=utf-8:
+              schema:
+                type: string
+                const: Service Unavailable
   /login/options:
     get:
       operationId: loginOptions
@@ -37,14 +82,21 @@ paths:
                     first_steps:
                     - identifier_password
                     - email_otp
-                    - oidc:google
-                    - mfa_passkey
                     identifiers:
                     - email
                     - phone
                     phone_channels:
                     - whatsapp
                     - sms
+        "500":
+          description: '`LOGIN-FAILED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
   /login:
     post:
       operationId: loginStart
@@ -53,6 +105,7 @@ paths:
       summary: First step
       parameters:
       - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/DeviceSignature'
       requestBody:
         required: true
         description: At most 8 KiB, only these fields, each once.
@@ -70,7 +123,6 @@ paths:
                     type: web
                     key: Bkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
                     signed_at: "2026-12-29T03:00:00Z"
-                    signature: ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
               email_code:
                 value:
                   method: email_otp
@@ -80,15 +132,6 @@ paths:
                     type: web
                     key: Bkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
                     signed_at: "2026-12-29T03:00:00Z"
-                    signature: ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
-              google:
-                value:
-                  method: oidc:google
-                  device:
-                    type: web
-                    key: Bkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
-                    signed_at: "2026-12-29T03:00:00Z"
-                    signature: ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
       responses:
         "200":
           description: Signed in
@@ -145,17 +188,8 @@ paths:
                       - email_otp
                     sent: true
                     resend_after: 70
-                google:
-                  value:
-                    ticket: ttttttttttttttttttttttttttttttttttttttttttt
-                    expires_in: 900
-                    next:
-                      action: verify
-                      methods:
-                      - oidc:google
-                    redirect_url: https://accounts.google.com/o/oauth2/v2/auth?client_id=x
         "400":
-          description: '`LOGIN-VALIDATION`: wrong input. For `/step` also `PIN-VALIDATION`: the new PIN is too simple.'
+          description: '`LOGIN-VALIDATION`: wrong input, wrong device signature, or a device time that is too far away (`meta.server_time`).'
           content:
             application/vnd.api+json:
               schema:
@@ -196,7 +230,7 @@ paths:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
         "503":
-          description: '`LOGIN-BUSY`'
+          description: '`LOGIN-BUSY`: no place for hashing the password got free in time. The try is not counted.'
           content:
             application/vnd.api+json:
               schema:
@@ -218,13 +252,13 @@ paths:
       operationId: loginChallenge
       tags:
       - login
-      summary: Send a code, or get the text to sign
+      summary: Send a code, or send it again
       parameters:
       - $ref: '#/components/parameters/Origin'
       - $ref: '#/components/parameters/DeviceSignature'
       requestBody:
         required: true
-        description: ''
+        description: At most 8 KiB, only these fields, each once.
         content:
           application/json:
             schema:
@@ -236,7 +270,7 @@ paths:
                   method: email_otp
       responses:
         "202":
-          description: On its way. The ticket stays the same
+          description: Accepted, or `sent` is false because the sending place is closed. The ticket stays the same
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -253,11 +287,8 @@ paths:
                   value:
                     sent: false
                     resend_after: 41
-                device_lock:
-                  value:
-                    challenge: ttttttttttttttttttttttttttttttttttttttttttt
         "400":
-          description: '`LOGIN-VALIDATION`: wrong input. For `/step` also `PIN-VALIDATION`: the new PIN is too simple.'
+          description: '`LOGIN-VALIDATION`: wrong input, or this code is not needed now.'
           content:
             application/vnd.api+json:
               schema:
@@ -266,7 +297,7 @@ paths:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
         "403":
-          description: '`ORIGIN-FORBIDDEN`, `LOGIN-STEP-UNAVAILABLE`'
+          description: '`ORIGIN-FORBIDDEN`'
           content:
             application/vnd.api+json:
               schema:
@@ -297,17 +328,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
-        "503":
-          description: '`LOGIN-BUSY`'
-          content:
-            application/vnd.api+json:
-              schema:
-                $ref: '#/components/schemas/ErrorDocument'
-          headers:
-            Cache-Control:
-              $ref: '#/components/headers/NoStore'
         "401":
-          description: '`LOGIN-EXPIRED`: ticket unknown, used or expired, or signed by another device. Start again.'
+          description: '`LOGIN-EXPIRED`: ticket unknown, used or expired, or signed by another device, or the account has changed. Start again.'
           content:
             application/vnd.api+json:
               schema:
@@ -326,7 +348,7 @@ paths:
       - $ref: '#/components/parameters/DeviceSignature'
       requestBody:
         required: true
-        description: At most 8 KiB; 16 KiB when a method is added.
+        description: At most 16 KiB, only these fields, each once.
         content:
           application/json:
             schema:
@@ -337,14 +359,6 @@ paths:
                   ticket: ttttttttttttttttttttttttttttttttttttttttttt
                   method: pin
                   pin: "493027"
-              google:
-                value:
-                  ticket: ttttttttttttttttttttttttttttttttttttttttttt
-                  method: oidc:google
-                  code: "4/0Ab"
-                  state: ttttttttttttttttttttttttttttttttttttttttttt
-                  iss: https://accounts.google.com
-                  redirect_url: https://app.example.com/login/google
       responses:
         "200":
           description: Signed in
@@ -404,9 +418,8 @@ paths:
                       action: setup
                       methods:
                       - mfa_authenticator
-                      - mfa_passkey
         "400":
-          description: '`LOGIN-VALIDATION`: wrong input. For `/step` also `PIN-VALIDATION`: the new PIN is too simple.'
+          description: '`LOGIN-VALIDATION`: wrong input, or this method is not needed now. `PIN-VALIDATION`: the new PIN is too simple or has the wrong length.'
           content:
             application/vnd.api+json:
               schema:
@@ -415,7 +428,7 @@ paths:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
         "403":
-          description: '`ORIGIN-FORBIDDEN`, `LOGIN-STEP-UNAVAILABLE`, `OIDC-EMAIL-UNVERIFIED`, `OIDC-UNKNOWN`'
+          description: '`ORIGIN-FORBIDDEN`. `LOGIN-STEP-UNAVAILABLE`: the step was correct, but a needed one is not possible for this account.'
           content:
             application/vnd.api+json:
               schema:
@@ -447,7 +460,7 @@ paths:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
         "503":
-          description: '`LOGIN-BUSY`'
+          description: '`LOGIN-BUSY`: no place for hashing a PIN got free in time. The try is not counted.'
           content:
             application/vnd.api+json:
               schema:
@@ -456,16 +469,7 @@ paths:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
         "401":
-          description: '`LOGIN-EXPIRED` or `PIN-LOCKED`: start again. `LOGIN-INVALID`, `LOGIN-CODE-INVALID`, `PIN-INVALID`, `MFA-INVALID`, `OIDC-FAILED`: wrong.'
-          content:
-            application/vnd.api+json:
-              schema:
-                $ref: '#/components/schemas/ErrorDocument'
-          headers:
-            Cache-Control:
-              $ref: '#/components/headers/NoStore'
-        "409":
-          description: '`OIDC-EMAIL-EXISTS`: the email has an account that can''t be joined.'
+          description: '`LOGIN-EXPIRED` or `PIN-LOCKED`: start again. `LOGIN-CODE-INVALID`, `PIN-INVALID`, `MFA-INVALID`: wrong, and the ticket stays.'
           content:
             application/vnd.api+json:
               schema:
@@ -485,7 +489,7 @@ paths:
       - $ref: '#/components/parameters/DeviceSignature'
       requestBody:
         required: true
-        description: ''
+        description: At most 8 KiB, only these fields, each once.
         content:
           application/json:
             schema:
@@ -497,7 +501,7 @@ paths:
                   method: mfa_authenticator
       responses:
         "202":
-          description: What the client needs. The ticket stays the same
+          description: '`mfa_authenticator`: the secret for the app. The ticket stays the same'
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -509,11 +513,14 @@ paths:
                 authenticator:
                   value:
                     secret: JBSWY3DPEHPK3PXP
-                    otpauth_url: otpauth://totp/Tokoku?secret=JBSWY3DPEHPK3PXP&issuer=Tokoku
+                    otpauth_url: otpauth://totp/Tokoku?secret=JBSWY3DPEHPK3PXP&issuer=Tokoku&algorithm=SHA1&digits=6&period=30
         "204":
           description: '`pin`: nothing is needed. Send the new PIN to `/login/step`.'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
         "400":
-          description: '`LOGIN-VALIDATION`: wrong input. For `/step` also `PIN-VALIDATION`: the new PIN is too simple.'
+          description: '`LOGIN-VALIDATION`: wrong input, or nothing of this kind has to be added now.'
           content:
             application/vnd.api+json:
               schema:
@@ -522,7 +529,7 @@ paths:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
         "403":
-          description: '`ORIGIN-FORBIDDEN`, `LOGIN-STEP-UNAVAILABLE`'
+          description: '`ORIGIN-FORBIDDEN`'
           content:
             application/vnd.api+json:
               schema:
@@ -553,17 +560,8 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
-        "503":
-          description: '`LOGIN-BUSY`'
-          content:
-            application/vnd.api+json:
-              schema:
-                $ref: '#/components/schemas/ErrorDocument'
-          headers:
-            Cache-Control:
-              $ref: '#/components/headers/NoStore'
         "401":
-          description: '`LOGIN-EXPIRED`: ticket unknown, used or expired, or signed by another device. Start again.'
+          description: '`LOGIN-EXPIRED`: ticket unknown, used or expired, or signed by another device, or the account has changed. Start again.'
           content:
             application/vnd.api+json:
               schema:
@@ -577,6 +575,7 @@ paths:
       tags:
       - session
       summary: Who is signed in
+      description: With the cookie or the bearer token, not both.
       security:
       - cookie: []
       - bearer: []
@@ -625,8 +624,8 @@ paths:
       operationId: refreshSession
       tags:
       - session
-      summary: New tokens (outline)
-      description: '`web` sends the refresh cookie and no body, `mobile` the refresh token in the body. The device signs `refresh_nonce`. Details are settled when it is built.'
+      summary: 'Not built yet: new tokens (outline)'
+      description: 'Answers 404 today. `web` sends the refresh cookie and no body, `mobile` the refresh token in the body. The device signs `refresh_nonce`. Details are settled when it is built.'
       security:
       - refresh_cookie: []
       - {}
@@ -678,8 +677,8 @@ paths:
       operationId: logout
       tags:
       - session
-      summary: End this session (outline)
-      description: Also 204 when there is no session.
+      summary: 'Not built yet: end this session (outline)'
+      description: Answers 404 today. Planned to answer 204 when there is no session.
       security:
       - cookie: []
       - bearer: []
@@ -732,7 +731,7 @@ components:
       name: Device-Signature
       in: header
       required: true
-      description: 'ECDSA P-256 with SHA-256 over 2 lines. Line 1: the name of the call, such as `shinkai/v1/login/step`. Line 2: the SHA-256 of the body exactly as sent, as base64url.'
+      description: 'ECDSA P-256 with SHA-256 over 2 lines. Line 1: the name of the call, `shinkai/v1/login` for the first step, then `shinkai/v1/login/step` and so on. Line 2: the SHA-256 of the body exactly as sent, as base64url.'
       schema:
         $ref: '#/components/schemas/Signature'
   headers:
@@ -755,7 +754,7 @@ components:
       description: P-256, uncompressed, 65 bytes, base64url
     Method:
       type: string
-      pattern: ^(identifier_password|email_otp|phone_otp|pin|mfa_authenticator|mfa_passkey|mfa_device_lock|recovery_code|oidc:[a-z0-9_-]+)$
+      pattern: ^(identifier_password|email_otp|phone_otp|pin|mfa_authenticator|recovery_code)$
     Device:
       type: object
       additionalProperties: false
@@ -763,7 +762,6 @@ components:
       - type
       - key
       - signed_at
-      - signature
       properties:
         type:
           enum:
@@ -774,10 +772,7 @@ components:
         signed_at:
           type: string
           format: date-time
-          pattern: Z$
-        signature:
-          $ref: '#/components/schemas/Signature'
-          description: 'Over 5 lines: `shinkai/v1/login`, `method`, `identifier` as sent (empty if none), `type`, `signed_at`.'
+          description: The time of the device, with a time zone. At most `device_clock_skew` (5 minutes) away from the server. The whole body is signed, see the header `Device-Signature`.
     Options:
       type: object
       additionalProperties: false
@@ -816,11 +811,12 @@ components:
           identifier:
             type: string
             minLength: 1
-            maxLength: 320
+            maxLength: 512
           password:
             type: string
             minLength: 1
-            description: At most `max_len` bytes.
+            maxLength: 4096
+            description: At most 4096 bytes.
           device:
             $ref: '#/components/schemas/Device'
         title: identifier_password
@@ -836,10 +832,9 @@ components:
           identifier:
             type: string
             minLength: 1
-            maxLength: 320
+            maxLength: 512
           locale:
             type: string
-            maxLength: 35
             description: An unknown language gives the default, with the same answer.
           device:
             $ref: '#/components/schemas/Device'
@@ -849,7 +844,6 @@ components:
         required:
         - method
         - identifier
-        - channel
         - device
         properties:
           method:
@@ -857,52 +851,18 @@ components:
           identifier:
             type: string
             minLength: 1
-            maxLength: 320
+            maxLength: 512
           channel:
             enum:
             - sms
             - whatsapp
+            description: Without it, the first channel of the config.
           locale:
             type: string
-            maxLength: 35
             description: An unknown language gives the default, with the same answer.
           device:
             $ref: '#/components/schemas/Device'
         title: phone_otp
-      - type: object
-        additionalProperties: false
-        required:
-        - method
-        - device
-        properties:
-          method:
-            type: string
-            pattern: ^oidc:[a-z0-9_-]+$
-          device:
-            $ref: '#/components/schemas/Device'
-        title: oidc
-      - type: object
-        additionalProperties: false
-        required:
-        - method
-        - device
-        properties:
-          method:
-            const: mfa_passkey
-          device:
-            $ref: '#/components/schemas/Device'
-        title: mfa_passkey
-      - type: object
-        additionalProperties: false
-        required:
-        - method
-        - device
-        properties:
-          method:
-            const: mfa_device_lock
-          device:
-            $ref: '#/components/schemas/Device'
-        title: mfa_device_lock
     NextStep:
       oneOf:
       - type: object
@@ -978,103 +938,8 @@ components:
             const: recovery_code
           code:
             type: string
-            maxLength: 64
+            maxLength: 200
         title: recovery_code
-      - type: object
-        additionalProperties: false
-        required:
-        - ticket
-        - method
-        - credential
-        properties:
-          ticket:
-            $ref: '#/components/schemas/Token'
-          method:
-            const: mfa_passkey
-          credential:
-            type: object
-            description: The answer of the browser (WebAuthn), as JSON.
-        title: mfa_passkey
-      - type: object
-        additionalProperties: false
-        required:
-        - ticket
-        - method
-        - credential_id
-        - signature
-        - signature_pq
-        properties:
-          ticket:
-            $ref: '#/components/schemas/Token'
-          method:
-            const: mfa_device_lock
-          credential_id:
-            $ref: '#/components/schemas/Token'
-          signature:
-            $ref: '#/components/schemas/Signature'
-          signature_pq:
-            type: string
-            pattern: ^[A-Za-z0-9_-]+$
-            description: ML-DSA-65
-            maxLength: 4412
-        title: mfa_device_lock
-      - type: object
-        additionalProperties: false
-        required:
-        - ticket
-        - method
-        - credential_id
-        - signature
-        - signature_pq
-        - public_key
-        - public_key_pq
-        properties:
-          ticket:
-            $ref: '#/components/schemas/Token'
-          method:
-            const: mfa_device_lock
-          credential_id:
-            $ref: '#/components/schemas/Token'
-          signature:
-            $ref: '#/components/schemas/Signature'
-          signature_pq:
-            type: string
-            pattern: ^[A-Za-z0-9_-]+$
-            description: ML-DSA-65
-            maxLength: 4412
-          public_key:
-            $ref: '#/components/schemas/PublicKey'
-          public_key_pq:
-            type: string
-            pattern: ^[A-Za-z0-9_-]+$
-            description: ML-DSA-65, 1952 bytes
-            maxLength: 2603
-        title: mfa_device_lock, when it is added
-      - type: object
-        additionalProperties: false
-        required:
-        - ticket
-        - method
-        - code
-        - state
-        - redirect_url
-        properties:
-          ticket:
-            $ref: '#/components/schemas/Token'
-          method:
-            type: string
-            pattern: ^oidc:[a-z0-9_-]+$
-          code:
-            type: string
-            maxLength: 4096
-          state:
-            $ref: '#/components/schemas/Token'
-          iss:
-            type: string
-          redirect_url:
-            type: string
-            format: uri
-        title: oidc
     ChallengeRequest:
       type: object
       additionalProperties: false
@@ -1088,13 +953,11 @@ components:
           enum:
           - email_otp
           - phone_otp
-          - mfa_passkey
-          - mfa_device_lock
         channel:
           enum:
           - sms
           - whatsapp
-          description: '`phone_otp` only'
+          description: '`phone_otp` only. Without it, the channel of the first step, or the first one of the config.'
     SetupRequest:
       type: object
       additionalProperties: false
@@ -1108,8 +971,6 @@ components:
           enum:
           - pin
           - mfa_authenticator
-          - mfa_passkey
-          - mfa_device_lock
     Missing:
       type: object
       additionalProperties: false
@@ -1123,6 +984,7 @@ components:
         expires_in:
           type: integer
           minimum: 1
+          description: '`ticket_ttl`. A login that takes long can end earlier, because it lasts 1 hour in total.'
         next:
           type: object
           additionalProperties: false
@@ -1139,56 +1001,40 @@ components:
               items:
                 $ref: '#/components/schemas/Method'
               minItems: 1
-        redirect_url:
-          type: string
-          format: uri
-          description: 'OIDC: open this at the provider.'
-        public_key:
-          type: object
-          description: 'Passkey: options for the browser.'
-        challenge:
-          $ref: '#/components/schemas/Token'
         sent:
           type: boolean
           description: 'Codes: false = the sending place is closed, nothing was sent. The same for unknown addresses.'
         resend_after:
           type: integer
-          minimum: 0
+          minimum: 1
           description: 'Codes: seconds until the next one can be asked for.'
     Challenge:
       type: object
       additionalProperties: false
-      required: []
+      required:
+      - sent
+      - resend_after
       properties:
-        public_key:
-          type: object
-          description: 'Passkey: options for the browser.'
-        challenge:
-          $ref: '#/components/schemas/Token'
         sent:
           type: boolean
           description: 'Codes: false = the sending place is closed, nothing was sent. The same for unknown addresses.'
         resend_after:
           type: integer
-          minimum: 0
+          minimum: 1
           description: 'Codes: seconds until the next one can be asked for.'
-      minProperties: 1
     Setup:
       type: object
       additionalProperties: false
-      required: []
+      required:
+      - secret
+      - otpauth_url
       properties:
         secret:
           type: string
+          description: Base32, for typing it into the app.
         otpauth_url:
           type: string
-        public_key:
-          type: object
-        challenge:
-          $ref: '#/components/schemas/Token'
-        credential_id:
-          $ref: '#/components/schemas/Token'
-      minProperties: 1
+          description: The same as text for a QR code.
     Session:
       type: object
       additionalProperties: false
@@ -1316,10 +1162,6 @@ components:
       - MFA-INVALID
       - MFA-RATE-LIMITED
       - MFA-REQUIRED
-      - OIDC-FAILED
-      - OIDC-EMAIL-UNVERIFIED
-      - OIDC-EMAIL-EXISTS
-      - OIDC-UNKNOWN
       - SESSION-INVALID
       - SESSION-FAILED
     ErrorDocument:
@@ -1363,6 +1205,9 @@ components:
                 additionalProperties: false
                 required: []
                 properties:
+                  reason:
+                    type: string
+                    description: The exact reason. Only with show.response, which is off by default.
                   retry_after:
                     type: integer
                     minimum: 1

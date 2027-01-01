@@ -1,0 +1,7 @@
+Someone passed the first step of a login to your {{.Service}} account, but failed at the next step too often. We stopped it.{{if eq .Detail "mfa_authenticator"}} The codes of the authenticator app were wrong.{{else if eq .Detail "recovery_code"}} The recovery codes were wrong.{{else if eq .Detail "pin"}} The PIN was wrong.{{end}}
+
+Time: {{.Time}}{{if gt .Events 1}}. This is the first of {{.Events}} times.{{end}}
+
+If this was you, there is nothing to do.
+
+If this was not you, someone else may know how to log in to your account. Change your password and ask for help right away{{if .Help}}: {{.Help}}{{else}}.{{end}}

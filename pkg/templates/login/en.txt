@@ -1,0 +1,7 @@
+Use this code to log in to {{.Service}}:
+
+{{.Code}}
+
+It works for {{.Minutes}} minute{{if ne .Minutes 1}}s{{end}}. Never give this code to anyone, not even to us.
+
+If you didn't ask for it, you can ignore this message.

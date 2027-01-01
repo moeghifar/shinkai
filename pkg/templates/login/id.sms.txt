@@ -1,0 +1,1 @@
+{{.Code}} adalah kode Anda untuk masuk ke {{.Service}}. Berlaku {{.Minutes}} menit. Jangan berikan kepada siapa pun.

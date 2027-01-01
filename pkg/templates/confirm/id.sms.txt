@@ -1,0 +1,1 @@
+{{.Code}} adalah kode konfirmasi {{.Service}} Anda untuk mengubah cara masuk. Berlaku {{.Minutes}} menit. Jangan berikan kepada siapa pun.

@@ -1,0 +1,32 @@
+# What the recorded login flows need. Only for your own machine: test/flows/run.sh starts and removes it.
+name: shinkai-flows
+
+services:
+  db:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment: { POSTGRES_PASSWORD: local-only }
+    ports: ["127.0.0.1:55480:5432"]
+    tmpfs: ["/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      retries: 60
+
+  mail: # a real mail server that keeps every mail. SMTP only with STARTTLS, as Shinkai wants it
+    image: axllent/mailpit:v1.35.1
+    environment:
+      MP_SMTP_TLS_CERT: /certs/cert.pem
+      MP_SMTP_TLS_KEY: /certs/key.pem
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+    volumes: ["${FLOWS_TMP:?run test/flows/run.sh}/certs:/certs:ro"]
+    ports: ["127.0.0.1:55425:1025", "127.0.0.1:55426:8025"]
+
+  vault: # the password manager that holds the authenticator secret. Its client only talks HTTPS
+    image: vaultwarden/server:1.38.0
+    environment:
+      SIGNUPS_ALLOWED: "true"
+      ROCKET_TLS: '{certs="/certs/cert.pem",key="/certs/key.pem"}'
+    volumes: ["${FLOWS_TMP}/certs:/certs:ro"]
+    tmpfs: ["/data"]
+    ports: ["127.0.0.1:55481:80"]

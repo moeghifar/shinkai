@@ -1,0 +1,53 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_PASSWORD: postgres # only for this run
+          POSTGRES_DB: shinkai_test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d shinkai_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # gitleaks scans full history
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - run: go mod verify
+      - name: More database connections, the tests start many servers at once
+        env:
+          DB: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$DB" psql -U postgres -c 'ALTER SYSTEM SET max_connections = 300'
+          docker restart "$DB"
+          timeout 60 sh -c 'until docker exec "$DB" pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race $(go list ./... | grep -v /test/)
+        env:
+          SHINKAI_TEST_DSN: postgres://postgres:postgres@127.0.0.1:5432/shinkai_test
+      - run: go test -p 1 ./test/... # one package at a time: each needs most of the database connections
+        env:
+          SHINKAI_TEST_DSN: postgres://postgres:postgres@127.0.0.1:5432/shinkai_test
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact --no-banner .
+      - run: docker build --build-arg APP_VERSION=${{ github.sha }} -t shinkai .

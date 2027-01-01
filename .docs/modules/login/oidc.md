@@ -1,6 +1,8 @@
 # Login: OIDC
 
-Log in with a provider such as Google or Keycloak. Shinkai is the client here. A provider is always the first step, and PIN and MFA can follow.
+> **Not built yet.** This page is the plan. Everything here says how it will work, not what works today. A config with `methods.oidc` or a step such as `oidc:google` is refused at start, and a request with such a method gets 403 `LOGIN-METHOD-OFF`. When it comes: [next release](../../next-release.md).
+
+People will log in with a provider such as Google or Keycloak. Shinkai will be the client. A provider will always be the first step, and PIN and MFA can follow.
 
 ```mermaid
 sequenceDiagram
@@ -17,9 +19,9 @@ sequenceDiagram
     S-->>C: 202 next step, or 200
 ```
 
-**Checked:** first `state`, `redirect_url` and `iss`, before anything is sent to the provider. If the provider's metadata says it always sends `iss`, a missing one is refused. The metadata must name exactly the configured `issuer`. Then the ID token: signature with the provider's keys (never `none` or HMAC), `iss`, `aud`, `azp`, `exp` and `iat` with `clock_skew`, `nonce`. `state` is the challenge of this login and is used up before the code is sent, so it works once. If the provider doesn't answer, the person starts again.
+**What will be checked:** first `state`, `redirect_url` and `iss`, before anything is sent to the provider. If the provider's metadata says it always sends `iss`, a missing one is refused. The metadata must name exactly the configured `issuer`. Then the ID token: signature with the provider's keys (never `none` or HMAC), `iss`, `aud`, `azp`, `exp` and `iat` with `clock_skew`, `nonce`. `state` is the challenge of this login and is used up before the code is sent, so it works once. If the provider doesn't answer, the person starts again.
 
-**Who is it?** Asked in this order:
+**Who is it?** The plan, asked in this order:
 
 | Situation | `same_email: "join"` | `same_email: "refuse"` |
 |---|---|---|
@@ -38,7 +40,7 @@ sequenceDiagram
 - A new account is stored together with its link, as soon as the email is proven or trusted. If a required field is missing, the account is created and your app asks for it. So someone who closes the page during the PIN setup can come back.
 - The link is the provider and its user id (`sub`), never the email.
 
-**Merging data, `fill`:** `{ "email": "email", "name": "name" }` means claim → field.
+**Merging data, `fill` (planned):** `{ "email": "email", "name": "name" }` means claim → field.
 - Only when creating or joining, not at every login.
 - Only **empty** fields are filled. What the person has stays.
 - Every value must pass your schema. A wrong one is left out and reported to `OnEvent`.
@@ -48,6 +50,8 @@ sequenceDiagram
 **Your callback page** should load nothing from other websites and send `Referrer-Policy: no-referrer`.
 
 ## Settings per provider
+
+Planned. Today any provider in the config stops the start.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -61,7 +65,7 @@ sequenceDiagram
 
 ## Acceptance tests
 
-With a fake provider:
+For the time when it is built, with a fake provider:
 
 | # | Test |
 |---|---|

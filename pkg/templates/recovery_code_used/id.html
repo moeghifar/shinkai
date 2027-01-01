@@ -1,0 +1,5 @@
+{{template "top" .}}<p>Kode pemulihan telah dipakai untuk masuk ke akun {{.Service}} Anda. Setiap kode pemulihan hanya berlaku sekali.</p>
+<p>Waktu: {{.Time}}{{if gt .Events 1}}. Ini kejadian pertama dari {{.Events}} kejadian.{{end}}</p>
+<p>Jika ini Anda, tidak ada yang perlu dilakukan.</p>
+<p>Jika ini bukan Anda, orang lain mungkin tahu cara masuk ke akun Anda. Segera ganti kata sandi dan minta bantuan{{if .Help}}: <a href="{{.Help}}">{{.Help}}</a>{{else}}.{{end}}</p>
+{{template "end" .}}
