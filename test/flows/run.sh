@@ -364,7 +364,7 @@ step 'The right PIN, at once.'
 with_ticket dewi-phone step '{"method": "pin", "pin": "493027"}'
 if [[ $STATUS == *" 429 "* ]]; then
   doc ''
-  doc 'After a wrong PIN there is a short wait. `Retry-After` says how long.'
+  doc 'After a wrong PIN there is a short wait. `Retry-After` says how long, already in the answer to the wrong PIN.'
   sleep "$(jq -r '.errors[0].meta.retry_after' <<<"$BODY")"
   step 'The right PIN, after the wait.'
   with_ticket dewi-phone step '{"method": "pin", "pin": "493027"}'

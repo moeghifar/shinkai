@@ -22,6 +22,7 @@ const (
 	CodePINValidation   = "PIN-VALIDATION"
 	CodeMFAInvalid      = "MFA-INVALID"
 	CodeMFARateLimited  = "MFA-RATE-LIMITED"
+	CodeMFALocked       = "MFA-LOCKED"
 	CodeMFARequired     = "MFA-REQUIRED"
 	CodeSessionInvalid  = "SESSION-INVALID"
 	CodeSessionFailed   = "SESSION-FAILED"
@@ -47,6 +48,7 @@ var errorTable = map[string]xerr.Error{
 	CodePINValidation:   {Status: 400, Title: "This PIN can't be used"},
 	CodeMFAInvalid:      {Status: 401, Title: "The second step was not correct"},
 	CodeMFARateLimited:  {Status: 429, Title: "Too many attempts, please wait"},
+	CodeMFALocked:       {Status: 401, Title: "Too many wrong codes, please log in again"},
 	CodeMFARequired:     {Status: 403, Title: "Please confirm with a second step"},
 	CodeSessionInvalid:  {Status: 401, Title: "Not signed in"},
 	CodeSessionFailed:   {Status: 500, Title: "Session could not be checked"},

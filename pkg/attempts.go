@@ -13,14 +13,19 @@ type counter struct {
 	rule CountRule
 }
 
+func endsLogin(method string) bool { return method == MethodPIN || method == MethodAuthenticator }
+
 func ruleOf(method string, t Throttle) CountRule {
 	r := CountRule{TriesPerDelay: t.TriesPerDelay, Delays: durations(t.Delays), ResetAfter: t.ResetAfter.D(), LockAfter: t.LockAfter}
 	if t.Final.Action != "lock" {
 		r.FinalWait = t.Final.Wait.D()
 	}
 	if method == MethodPIN {
+		r.TriesPerDelay = 1
+	}
+	if endsLogin(method) {
 		round := slices.Clone(r.Delays)
-		r.TriesPerDelay, r.Delays = 1, nil
+		r.Delays = nil
 		for i := range t.NewLogins + 1 {
 			if i > 0 {
 				r.Delays = append(r.Delays, time.Duration(0))

@@ -1,6 +1,7 @@
 package shinkai
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 	"math/rand/v2"
 	"net/netip"
@@ -48,7 +49,7 @@ func TestLimits(t *testing.T) {
 	if n := allowed(50, func() int { return l.code(b) }); n != 10 {
 		t.Error("code:", n)
 	}
-	if n := allowed(50, func() int { return l.pair(a, []byte("x")) }); n != 3 || l.pair(a, []byte("y")) != 0 || l.pair(b, []byte("x")) != 0 {
+	if n := allowed(50, func() int { w, _ := l.pair(a, []byte("x")); return w }); n != 3 || allowed(1, func() int { w, _ := l.pair(a, []byte("y")); return w })+allowed(1, func() int { w, _ := l.pair(b, []byte("x")); return w }) != 2 {
 		t.Error("pair:", n)
 	}
 	for range 49 {
@@ -60,6 +61,64 @@ func TestLimits(t *testing.T) {
 	l.failed(a)
 	if w := l.blocked(a); w < 600 || w > 1200 || l.blocked(b) != 0 {
 		t.Error("50 failures:", w)
+	}
+}
+
+func TestLimitGivenBack(t *testing.T) {
+	var at atomic.Int64
+	l := testLimiter(&at)
+	x := []byte("x")
+	left := func(ip netip.Addr) int {
+		n := 0
+		for w, hit := l.pair(ip, x); w == 0; w, hit = l.pair(ip, x) {
+			defer l.unpair(ip, x, hit)
+			n++
+		}
+		return n
+	}
+	v6 := func(net byte) netip.Addr { return netip.AddrFrom16([16]byte{0x20, 1, 0xd, 0xb8, 0, 2, 0, net, 15: 1}) }
+	for _, ip := range []netip.Addr{netip.MustParseAddr("192.0.2.1"), v6(0)} {
+		for range 50 { // a right password is free
+			w, hit := l.pair(ip, x)
+			if l.unpair(ip, x, hit); w != 0 {
+				t.Fatal(ip, "refused")
+			}
+		}
+		l.pair(ip, x)
+		l.pair(ip, x)
+		_, hit := l.pair(ip, x)
+		if w, _ := l.pair(ip, x); w == 0 {
+			t.Fatal(ip, "not full")
+		}
+		l.unpair(ip, x, hit)
+		l.unpair(ip, x, nil)
+		if n := left(ip); n != 1 {
+			t.Error(ip, "2 wrong and 1 right: places left", n)
+		}
+		_, hit = l.pair(ip, x)
+		at.Add(130_000) // a new window: nothing to take back
+		l.pair(ip, x)
+		l.unpair(ip, x, hit)
+		if h, _ := l.pairs.cache.GetIfPresent(rateKey{net: netOf(ip, 64), id: sha256.Sum256(x)}); h.cur != 1 {
+			t.Error(ip, "a hit of an older window was taken from the new one:", h)
+		}
+		at.Add(200_000)
+	}
+	// The /48 gets its hit back too: 30 for ten /64, and right passwords from others don't use them up.
+	for net := byte(20); net < 60; net++ {
+		_, hit := l.pair(v6(net), x)
+		l.unpair(v6(net), x, hit)
+	}
+	n := 0
+	for net := byte(20); net < 60; net++ {
+		for range 3 {
+			if w, _ := l.pair(v6(net), x); w == 0 {
+				n++
+			}
+		}
+	}
+	if n != 30 {
+		t.Error("/48:", n)
 	}
 }
 
@@ -183,13 +242,13 @@ func TestLimitFlood(t *testing.T) {
 	for range 50 {
 		l.failed(bad)
 	}
-	for allowed(1, func() int { return l.pair(bad, []byte("x")) }) == 1 {
+	for allowed(1, func() int { w, _ := l.pair(bad, []byte("x")); return w }) == 1 {
 	}
 	for i := range uint32(150_000) {
 		l.failed(ipv4(1<<24 + i))
 		l.pair(ipv4(1<<24+i), []byte("x"))
 	}
-	if l.blocked(bad) == 0 || l.pair(bad, []byte("x")) == 0 {
+	if w, _ := l.pair(bad, []byte("x")); l.blocked(bad) == 0 || w == 0 {
 		t.Error("the flood freed a blocked address")
 	}
 	l.failures.cache.CleanUp()

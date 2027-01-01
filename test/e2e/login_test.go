@@ -185,6 +185,47 @@ func testLogin(t *testing.T) {
 		c.proved("the 4th password waits %d s, the 11th code is refused", r.retry())
 	})
 
+	check(t, "a right password is free: it gives back its own try and clears nothing", "login 4", func(c *C) {
+		ip := newApp(c, limits, "mobile").ip
+		from := func() *app { a := newApp(c, limits, "mobile"); a.ip = ip; return a } // a new device each time
+		p, q, off := d.create(c), d.create(c), d.create(c)
+		d.arrange(c, sqlSuspend, off.id)
+		bad := func(what string, x *person, status int, code string) {
+			c.want(what, from().passwordAs(x.email, stranger().password), status, code)
+		}
+		tries := func(x *person) int {
+			return d.one(c, `SELECT coalesce(sum(a.tries), 0) FROM shinkai_attempts a JOIN shinkai_identifiers i USING (lookup_hash) WHERE i.account_id=$1 AND a.kind='identifier_password'`, x.id)
+		}
+		right := func() {
+			a := from()
+			a.signedIn(d, p, a.password(p), 1, "identifier_password")
+		}
+		for range 10 {
+			right()
+		}
+		for range 2 {
+			bad("wrong password", p, 401, "LOGIN-INVALID")
+			bad("wrong password for a suspended account", off, 401, "LOGIN-INVALID")
+		}
+		right()
+		right()
+		c.want("suspended, right password", from().password(off), 401, "LOGIN-INVALID")
+		c.want("suspended, the 4th", from().password(off), 429, "LOGIN-RATE-LIMITED")
+		if tries(p) != 2 || tries(off) != 3 {
+			c.Errorf("tries in the database: %d and %d, want 2 and 3", tries(p), tries(off))
+		}
+		bad("the 3rd wrong password", p, 401, "LOGIN-INVALID")
+		bad("the 4th wrong password", p, 429, "LOGIN-RATE-LIMITED")
+		c.want("the right password during the limit", from().password(p), 429, "LOGIN-RATE-LIMITED")
+
+		ip = newApp(c, limits, "mobile").ip // 50 failures of one IP in 10 minutes block it
+		parallel(49, func(int) *answer { return from().passwordAs(stranger().email, stranger().password) })
+		right()
+		bad("the 50th failure", q, 401, "LOGIN-INVALID")
+		r := c.want("after 50 failures", from().password(p), 429, "LOGIN-RATE-LIMITED")
+		c.proved("10 right passwords in a row 200; 2 wrong and 2 right leave 2 counted: the 3rd wrong 401, the 4th 429; a suspended account keeps the try of its right password; 49 failures, a right password, 1 failure: the IP waits %d s", r.retry())
+	})
+
 	check(t, "a made-up X-Forwarded-For doesn't change the counted IP", "login 11", func(c *C) {
 		one := `"rate_limit":{"login_per_ip":"5/1m"}`
 		direct := d.serve(c.T, `{"trusted_proxies":[],`+one+`}`)

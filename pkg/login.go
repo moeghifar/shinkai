@@ -170,11 +170,14 @@ func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *dev
 	if a != nil {
 		ev.AccountID = a.ID
 	}
+	var hit []int64
 	if !known {
-		if n := max(s.limit.blocked(ip), s.limit.pair(ip, lookup)); n > 0 {
+		n, h := s.limit.pair(ip, lookup)
+		if n = max(n, s.limit.blocked(ip)); n > 0 {
 			ev.Reason = "ip_limit"
 			return nil, wait(CodeRateLimited, n)
 		}
+		hit = h
 	}
 	c := s.counter(MethodPassword, lookup, a, dev.hash)
 	try, err := s.count(ctx, ev, c, CodeRateLimited)
@@ -216,7 +219,11 @@ func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *dev
 		s.rehash(ctx, a, who{ip, known}, pw)
 	}
 	r := &LoginRow{FirstMethod: MethodPassword, Done: []string{MethodPassword}, DeviceType: dev.typ, DeviceKey: dev.key, AccountID: &a.ID, LoginVersion: a.LoginVersion}
-	return l.next(ctx, ev, r, dev.hash, &taken{c, try.Tries}, nil)
+	out, err := l.next(ctx, ev, r, dev.hash, &taken{c, try.Tries}, nil)
+	if err == nil || IsCode(err, CodeStepUnavailable) {
+		s.limit.unpair(ip, lookup, hit)
+	}
+	return out, err
 }
 
 func (s *Shinkai) rehash(ctx context.Context, a *Account, w who, pw string) {

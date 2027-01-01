@@ -239,11 +239,22 @@ func TestMFAGuesses(t *testing.T) {
 			if m == "recovery_code" {
 				guess = "AAAAA-AAAAA-AAAAA-AAAAA-AAAAAA"
 			}
-			mark := `"method":"` + m + `","result":"MFA-INVALID","reason":"wrong_code"`
-			for _, tt := range []struct {
+			checked := func() (n int) {
+				for _, code := range []string{"MFA-INVALID", "MFA-LOCKED"} {
+					n += s.checked(`"method":"` + m + `","result":"` + code + `","reason":"wrong_code"`)
+				}
+				return n
+			}
+			type later struct {
 				after time.Duration
 				total int
-			}{{0, 5}, {9 * time.Minute, 5}, {2 * time.Minute, 10}, {59 * time.Minute, 10}, {2 * time.Minute, 15}, {23 * time.Hour, 15}, {2 * time.Hour, 20}, {25 * time.Hour, 25}} {
+			}
+			ladder := []later{{0, 5}, {9 * time.Minute, 5}, {2 * time.Minute, 10}, {59 * time.Minute, 10}, {2 * time.Minute, 15}, {23 * time.Hour, 15}, {2 * time.Hour, 20}, {25 * time.Hour, 25}}
+			if m == "mfa_authenticator" { // the 9th and 18th end one login without a wait: the other logins go on
+				ladder = []later{{0, 3}, {5 * time.Second, 3}, {6 * time.Second, 6}, {11 * time.Second, 12}, {11 * time.Second, 15}, {11 * time.Second, 21}, {11 * time.Second, 24},
+					{11 * time.Second, 27}, {23 * time.Hour, 27}, {2 * time.Hour, 30}, {25 * time.Hour, 33}}
+			}
+			for _, tt := range ladder {
 				s.later(tt.after)
 				cs, tks := make([]*client, 8), make([]string, 8)
 				for i := range cs { // many logins of a thief who has the password
@@ -258,11 +269,11 @@ func TestMFAGuesses(t *testing.T) {
 					x.ip = nextIP()
 					return x.call("step", tks[i%8], m, "code", guess)
 				})
-				if got := s.checked(mark); got != tt.total {
+				if got := checked(); got != tt.total {
 					t.Errorf("%v later: %d guesses checked, want %d", tt.after, got, tt.total)
 				}
 			}
-			t.Logf("8 rounds of 80 at once: %d checked", s.checked(mark))
+			t.Logf("%d rounds of 80 at once: %d checked", len(ladder), checked())
 			// each method has its own count
 			if m == "mfa_authenticator" {
 				c := s.client()

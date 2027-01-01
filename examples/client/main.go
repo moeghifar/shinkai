@@ -340,7 +340,7 @@ func (a *answer) again() bool {
 	case http.StatusBadRequest, http.StatusTooManyRequests, http.StatusServiceUnavailable:
 		return true
 	case http.StatusUnauthorized:
-		return code != shinkai.CodeExpired && code != shinkai.CodePINLocked
+		return code != shinkai.CodeExpired && code != shinkai.CodePINLocked && code != shinkai.CodeMFALocked
 	}
 	return false
 }
