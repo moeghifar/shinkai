@@ -1,6 +1,6 @@
 # Features: what is built
 
-Checked on 2026-12-30 against the code of branch `feat/login-initialization`. What comes next is in [the next release](next-release.md).
+Checked on 2027-01-02 against the code of branch `feat/session-refresh`. What comes next is in [the next release](next-release.md).
 
 Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind it), `[ ]` not built.
 
@@ -10,22 +10,22 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 | Login by code | 6 | 0 | 0 |
 | PIN | 4 | 0 | 2 |
 | MFA | 6 | 1 | 1 |
-| Sessions | 5 | 0 | 1 |
-| Session refresh | 1 | 0 | 3 |
-| Logout | 0 | 1 | 1 |
+| Sessions | 6 | 1 | 0 |
+| Session refresh | 6 | 0 | 0 |
+| Logout | 2 | 0 | 0 |
 | Account | 9 | 3 | 5 |
 | OIDC | 0 | 1 | 2 |
 | Passkey and device lock | 0 | 1 | 2 |
 | Codes and notices | 8 | 0 | 0 |
-| Protection against attacks | 13 | 0 | 3 |
+| Protection against attacks | 15 | 0 | 2 |
 | Encryption and keys | 6 | 0 | 1 |
-| Configuration | 3 | 2 | 0 |
+| Configuration | 5 | 0 | 0 |
 | Ways to use it | 7 | 0 | 1 |
 | Database | 4 | 0 | 2 |
 | Speed | 6 | 0 | 0 |
 | Tests | 4 | 1 | 3 |
 | Docs | 4 | 1 | 0 |
-| **Total** | **93** | **11** | **27** |
+| **Total** | **105** | **9** | **21** |
 
 ## Feature Login
 - Login API: `POST /v1/login` [v]
@@ -69,18 +69,21 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - Protect your own pages, also pages that need MFA [v]
 - Safe cookies for web, tokens in the answer for mobile apps [v]
 - Limit of devices per person; the oldest one makes room [v]
-- A suspended account, or a reset of PIN or MFA, ends the sessions [v]
-- See your own devices and sign one out [ ]
+- A suspended account, or a reset of PIN or MFA, ends the sessions for good [v]
+- A session that ended is deleted; sessions that ran out and known devices that were not used for 90 days are cleaned up [v]
+- See your own devices and sign one out [~] the list is a Go function (`Session.List`): no HTTP call yet, and no signing out of another device
 
 ## Feature Session refresh
 - The login gives out a refresh token [v]
-- Stay signed in: `POST /v1/session/refresh` [ ]
-- Try again after a lost answer [ ]
-- A stolen refresh token ends the session [ ]
+- Stay signed in for 7 days: `POST /v1/session/refresh`, signed by the device [v]
+- Try again after a lost answer, for 60 seconds [v]
+- A refresh token without the key of its device is useless and ends the session [v]
+- Two tabs and a reloaded page are not taken for a thief [v]
+- An end after a time without a refresh (`session.idle_timeout`) [v]
 
 ## Feature Logout
-- Logout: `POST /v1/logout` [~] only the database part exists, no API and no Go function
-- Sign out on all devices [ ]
+- Logout: `POST /v1/logout`, and `Session.End` in Go [v]
+- Sign out on all devices: `POST /v1/logout/all`, and `Session.EndAll` in Go [v]
 
 ## Feature Account
 - Create a person, from Go or with `account create` [v]
@@ -92,7 +95,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - End a block after wrong tries, from Go or with `account unlock` [v]
 - Reset PIN or MFA of a person, from Go [v]
 - Reset PIN or MFA with a command [ ]
-- Suspend or close an account [~] the status is obeyed, but only SQL can set it
+- Suspend or close an account [~] the status is obeyed and ends the sessions, but only SQL can set it
 - Delete a person [~] closed accounts are deleted on their date, but nothing closes one yet
 - Find a person by proven email, phone or username, in Go [v]
 - Read and change a person [ ]
@@ -127,7 +130,9 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - Lock after 100 wrong tries in a row (`lock_after`) [v]
 - Strangers can't lock you out of a device you used before [v]
 - Limits per IP address for logins and codes [v]
-- Limit per IP address for refresh [ ]
+- Limit per IP address for refresh and logout [v]
+- A token that is unknown or has ended gives an event, at most 10 a minute for one IP address [v]
+- A try that a busy server never checked doesn't bring a block closer [v]
 - Known and unknown addresses get the same answer, after the same time [v]
 - The device signs the whole body of every login call, so a stolen ticket is useless on another device [v]
 - Other websites can't log in or act for a person [v]
@@ -136,7 +141,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - About 22,000 common passwords are refused [v]
 - Check of new passwords against leaked ones [ ]
 - Only strict JSON requests; made-up client IPs don't count [v]
-- Too many password checks at once: "busy" instead of a stuck server [v]
+- Too many password checks at once: "busy" with `Retry-After` instead of a stuck server [v]
 - Every login result goes to your audit function (Go package); the service writes it to its log [v]
 - Warning when many accounts are attacked at once [ ]
 
@@ -152,9 +157,9 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 ## Feature Configuration
 - One JSON file, plus environment variables for the service [v]
 - A wrong setting stops the start and is named; a risky one gives a warning [v]
-- Warning for a setting below NIST or ASVS [~] `lock_after` at 0 or above 100 gives none
+- Warning for a setting below NIST or ASVS [v]
 - A login way that isn't built yet is refused at start [v]
-- Every setting has an effect [~] `session.retry_window` and `rate_limit.refresh_per_ip` wait for refresh
+- Every setting has an effect [v]
 
 ## Feature Ways to use it
 - Go package: all routes with one call, or login without HTTP [v]
@@ -162,7 +167,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - Own service: `serve`, `db up`, `db status`, `key`, `health` [v]
 - Health checks: `GET /livez`, `GET /readyz` [v]
 - Docker image, and Docker Compose to try it [v]
-- Example client for the command line [v]
+- Example client for the command line: login, refresh, logout [v]
 - Licence (Apache 2.0) and a security policy [v]
 - Published release with a version number [ ]
 

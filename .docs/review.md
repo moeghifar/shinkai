@@ -27,14 +27,21 @@ OIDC isn't built yet: its answers here are the plan.
 | Take over by email at OIDC | planned: only verified emails, own MFA and a code by email; one link per provider and account |
 | Trick the server into calling other addresses | SMTP and API addresses come only from the config; TLS always, no redirects |
 | Overload with hashing | limited places and waiting time; limits before hashing |
-| Fill the tables | limits per IP and minute, at most two sending rows per address, deleted after 1 day; logins end after at most 1 hour; counts of wrong tries end after `reset_after`. The clean-up runs every hour. A lock stays until `Unlock` |
+| Fill the tables | limits per IP and minute, at most two sending rows per address, deleted after 1 day; logins end after at most 1 hour; counts of wrong tries end after `reset_after`; a person has at most `max_devices` sessions, deleted when they end; known devices go after 90 days. The clean-up runs every hour. A lock stays until `Unlock`, or until its account is deleted |
 | Mail bombing | codes: one sending place per address, waits up to 1 hour, at most 28 mails a day from strangers. Notices: one an hour and 10 a day for each kind, only to the account's own address, only after a correct first step |
 | Put own text into our mails | nothing typed by a person is in a mail; no link is built from the request; line breaks in headers are refused |
 | Hide a notice by causing many others | each notice has its own limit; too many are delayed, not dropped |
-| Steal the database | personal data, secrets and hashes are encrypted; tokens are hashes; of codes there is nothing |
+| Steal the database | personal data, secrets and hashes are encrypted; tokens are hashes; of codes there is nothing. A session shows the browser name as text, and the IP address only as a keyed hash |
 | Swap encrypted values in the database | bound to table, field and account |
 | Read logs | no passwords, PINs, codes, tokens or personal data |
-| Keep a session after a password change | `session_version` ends all sessions, `login_version` all running logins. The reset of PIN or MFA raises both. The call to change a password isn't built yet; with the session cache, on other servers within `cache.session_ttl` |
+| Keep a session after a password change | `session_version` ends all sessions, `login_version` all running logins. The reset of PIN or MFA raises both, and so does every new status, in the database itself: nothing comes back when a suspension ends. The call to change a password isn't built yet; with the session cache, on other servers within `cache.session_ttl` |
+| Use a stolen refresh token | useless without the key of the device: every refresh is signed by it. A wrong or missing signature ends the session and is reported, and the answer is the one for an unknown token |
+| Replay a recorded refresh | the signed body holds the token (`mobile`) or its nonce (`web`), and each works once. A complete recorded request works again only within `retry_window`, 60 seconds |
+| Refresh while the session ends | one statement replaces the tokens only if the session is still alive. Against a logout, a suspension or a reset, whoever comes second finds nothing |
+| Keep a session after a logout | the row is deleted, so both tokens are unknown at once. With the session cache, other servers accept the access token for `cache.session_ttl` at most |
+| Sign somebody out, or refresh for them, from another website | `POST` only, the `Origin` is checked, the refresh cookie is `SameSite=Strict`. A token in the address is never read |
+| Plant a cookie in the browser of the victim | `__Host-` cookies can't be set by a subdomain. A planted refresh cookie fails at the signature and ends the session of the attacker. Login and refresh always set both cookies new |
+| Tell an ended token from an unknown one | an ended session is deleted: the same query finds nothing for both |
 
 ## What stays a risk
 
@@ -51,7 +58,6 @@ These are known and accepted.
 | **The lookup key can't be replaced** | OIDC links and recovery codes can't be calculated again from what is stored | it is encrypted with the master key |
 | **A stranger can lock a method for new devices** | NIST wants a method disabled after 100 wrong tries in a row, and `lock_after` does that. Somebody who only knows your address can reach 100 in about 4 days for the password, and in about 7 days for a code by message. Known devices keep working | `Unlock`, or `"lock_after": 0` if you prefer waits that never end |
 | **Two logins at once share the count of the authenticator** | when the 9th wrong code ends one login, another open login of the same account goes on with try 10 without a wait. The number of guesses stays the same: 27, then 3 a day | nothing to do |
-| **A block can come too early on an overloaded server** | a password try that ends as `LOGIN-BUSY` is taken back, but a block that it helped to start stays. So a block can come before the 10th checked password. It is too strict, never too loose | known devices have their own count and some hashing places of their own; `Unlock` |
 | **PIN with a code by email** | by NIST, 6 digits are not a password | add MFA |
 | **Provider taken over**, with `join` (OIDC, not built yet) | it can open accounts with an email in `trusted_email_domains` | `refuse`, or MFA for everybody |
 | **Password thief before the person set up MFA**, account without email | nothing else is left to check | require MFA from the first login; have an email |
@@ -63,7 +69,12 @@ These are known and accepted.
 | **Running server or master key taken over** | it must read the data to work | keep the key in a secret manager |
 | **Infected or unlocked phone** | it is the person's device | short sessions, PIN in the app |
 | **Botnet with stolen passwords** | few tries from each IP | MFA; watch the events |
-| **An ended session still works for a moment**, with `cache.session_ttl` above `0s` | other servers have it in memory, for 60 seconds at most | `0s`, the default |
+| **An ended session still works for a moment**, with `cache.session_ttl` above `0s` | other servers have its access token in memory, for 60 seconds at most. The refresh token is dead at once everywhere | `0s`, the default |
+| **A stolen access token works until it ends** | only the refresh is bound to the key of the device. A check needs no signature | `access_ttl` of 1 hour or less; a logout ends it at once |
+| **Whoever has a token of a session can end it** | a logout needs no signature, so that a device without its key can still sign out. And a refresh with a wrong key ends the session on purpose | it is only a sign-out: the person logs in again |
+| **A complete recorded refresh works again for `retry_window`** | this is how a lost answer is repeated. It needs the token, the body and the signature together: somebody who reads the TLS traffic, or the device itself. The body carries no time, so a recorded request that never arrived also works once, until the device refreshes again | `"retry_window": "0s"`; then a lost answer means a new login |
+| **A session keeps the browser name and a hash of the IP address** | a person must be able to recognise a device in the list. Whoever has the database reads the browser name, and sees which sessions came from the same address, but not the address | both go with the session, after 7 days at the latest |
+| **The status trigger can be switched off** | somebody who may change the tables can drop it. Then a status set with SQL stops the sessions only while it lasts, as before | the running service has a user that can't change tables |
 | **Libraries** | mainecoon has no outside audit; Go's own mail and HTTP code | updates suggested every week; a scan for known holes at every pull request |
 
 ## Tests
@@ -73,8 +84,8 @@ The Go tests are in the repository and need only Go and a PostgreSQL 18 in `SHIN
 | Where | What it does |
 |---|---|
 | `pkg/*_test.go` | the rules and the SQL, on a real database. A random test plays many configs, accounts and orders of steps: none skipped a step, MFA or the code before a setup |
-| [`test/e2e`](../test/e2e/README.md) | starts the real service and goes through all 46 login options over HTTP: complete, with every step left out, repeated, swapped, and sent 40 times at once. Every answer is compared with [openapi.yaml](openapi.yaml). Also: a killed service, two services on one database, a database that goes away, 39 wrong configs, all examples |
-| `test/security` | attacks the real service: guessing, known and unknown addresses by answer and time, swapped steps and tickets of others, changes in the middle of a login, web pages of others, stolen and swapped database rows, floods. `SHINKAI_SECURITY_FULL=1` adds the slow ones, such as 30 days of PIN guesses |
+| [`test/e2e`](../test/e2e/README.md) | starts the real service and goes through all 46 login options over HTTP: complete, with every step left out, repeated, swapped, and sent 40 times at once. Then refresh and logout as a browser and as a phone, with two servers and the session cache. Every answer is compared with [openapi.yaml](openapi.yaml). Also: a killed service, two services on one database, a database that goes away, 39 wrong configs, all examples |
+| `test/security` | attacks the real service: guessing, known and unknown addresses by answer and time, swapped steps and tickets of others, changes in the middle of a login, web pages of others, stolen and swapped database rows, floods. For sessions: refresh tokens without the key, recorded requests, 40 refreshes against a logout and against every change of the account, planted cookies, dead tokens by answer and time, each without and with the session cache. `SHINKAI_SECURITY_FULL=1` adds the slow ones, such as 30 days of PIN guesses |
 | `test/load` | measures speed: `go run ./test/load -dsn <dsn>` |
 | `test/scale` | measures many accounts, up to 100 million, see [Performance](performance.md#many-accounts) |
 | `test/flows` | records the [login flows](flows.md) with a real mail server and authenticator app. Needs Docker |
@@ -84,7 +95,9 @@ The Go tests are in the repository and need only Go and a PostgreSQL 18 in `SHIN
 - codes by phone in the security test (the end-to-end test has them)
 - answer times over a real network, a database on another machine
 - a tiny lean in the answer time when 7 logins arrive at once: about 0.06 ms of 500 ms between a known and an unknown address, in the same direction in every run, but within chance in each (120 samples, z about 1). Seeing it would take on the order of a thousand rounds against one address, and wrong tries are locked after 100
-- everything that isn't built: OIDC, passkey, device lock, refresh, logout, Bun
+- everything that isn't built: OIDC, passkey, device lock, Bun
+- refresh and logout with a real browser: the cookie rules (`__Host-`, `SameSite`) are checked by their text, not by a browser
+- how long the update of the tables to version 3 locks large tables
 
 **Must be done when these are built**
 - a passkey of another account in every step; passkeys with real browsers, device lock with real phones
@@ -118,6 +131,6 @@ In December 2026 an earlier version of this design was reviewed. What became of 
 | `Migrate` doesn't know the installed version | `shinkai_migrations` |
 | 1000 logins a minute per IP is loose | 100, and 50 wrong ones in 10 minutes |
 | clients could treat every success as signed in | only 200 is, unfinished is 202 |
-| remove the caches, and the stored IP and browser name | removed. A session cache came back as a setting, off by default |
+| remove the caches, and the stored IP and browser name | removed then. Two things came back: a session cache as a setting, off by default; and with the list of devices the browser name as text and the IP address as a keyed hash, never the address itself |
 | finding accounts by email | built: `Accounts.Find` |
 | checking the old password, sign out everywhere, admin commands | in the [account module](modules/account/README.md) or later |

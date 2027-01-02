@@ -1,6 +1,6 @@
 # Using the API: what do I call next?
 
-This page is for whoever builds the login page or the app. It covers the login as it works today. All fields are in [openapi.yaml](openapi.yaml), all rules on the [login page](modules/login/README.md).
+This page is for whoever builds the login page or the app. It covers the login, and what comes after it: staying signed in and signing out. All fields are in [openapi.yaml](openapi.yaml), all rules on the [login page](modules/login/README.md).
 
 - [Before the first login](#before-the-first-login)
 - [The one rule](#the-one-rule)
@@ -9,6 +9,7 @@ This page is for whoever builds the login page or the app. It covers the login a
 - [What each call is for](#what-each-call-is-for)
 - [Examples](#examples)
 - [The same loop for every login](#the-same-loop-for-every-login)
+- [After the login](#after-the-login)
 - [When something is wrong](#when-something-is-wrong)
 - [Signing](#signing)
 
@@ -54,7 +55,7 @@ The server keeps the state of each login. You read it from the last answer:
 | **5. MFA needed** | 202, `verify`, `mfa_authenticator`, maybe also `recovery_code` | `/step` with the code | read the answer |
 | **6. New PIN needed** | 202, `setup`, `pin` | `/step` with the new PIN | read the answer |
 | **7. Authenticator missing** | 202, `setup`, `mfa_authenticator` | **`/setup`**, show the QR code, then `/step` with the code from the app | state 8: this is always the last step |
-| **8. Signed in** | **200** | your app, `GET /v1/session` | state 1, when the session ends |
+| **8. Signed in** | **200** | your app, `GET /v1/session`, and `/session/refresh` before the access token ends: see [After the login](#after-the-login) | state 1, when the session ends or the person signs out |
 | **Ended** | 401 `LOGIN-EXPIRED`, `PIN-LOCKED` or `MFA-LOCKED` | `/login` | start again |
 
 **"Read the answer"** means: a 202 is again one of the states 2 to 7, a 200 is state 8. Which one follows depends on your config and on the person, so don't build a fixed order into your app.
@@ -105,7 +106,7 @@ After a correct step, checks 4 and 5 run once more with the row locked, and the 
 | Where | in the memory of your page, sent in the body | `__Host-shinkai` and `__Host-shinkai-refresh`, set by the server |
 | Can scripts read it? | yes, but it is useless without the key of the device | no (`HttpOnly`) |
 | Opens your app? | never | yes |
-| Lives | until the next correct step, at most 15 minutes | access: 1 hour |
+| Lives | until the next correct step, at most 15 minutes | access: 1 hour. Refresh: until it is used, at most 7 days after the login |
 
 **Why isn't the ticket a cookie?** It isn't needed: the signature protects it already. Without a cookie, another website can't make the browser send it along, and two tabs can't mix up their logins.
 
@@ -123,6 +124,8 @@ These cases are tested against the real service: [steps_test.go](../test/securit
 | `POST /v1/login/setup` | **get the QR code** for a new authenticator app | people who have one already. For a PIN it only answers 204: nothing to show |
 | `GET /v1/login/options` | know which login ways are on, before the login | pages with a fixed form |
 | `GET /v1/session` | know who is signed in, after the login | |
+| `POST /v1/session/refresh` | **stay signed in**: a new access and refresh token, signed by the device | a new login. Never call it to check who is signed in |
+| `POST /v1/logout`, `POST /v1/logout/all` | sign out this device, or every device of the person | |
 
 `/challenge` and `/setup` only prepare something. Only `/login` and `/step` can sign somebody in.
 
@@ -298,7 +301,66 @@ The loop is shortened: `/challenge` and `/setup` can fail too, see below, and `"
 
 Pages that work: [Shinkai Web](https://github.com/moeghifar/shinkai-web). An example for the command line: [examples/client](../examples/client).
 
-**After the 200:** on `web` the browser keeps the session in cookies that scripts can't read. A `mobile` app gets `access_token` and `refresh_token` and sends `Authorization: Bearer <access_token>`. Ask `GET /v1/session` who is signed in. The session lasts 1 hour by default. Refresh and logout aren't built yet. If the 200 has `mfa_setup`, tell the person that they'll need MFA from `until` on, or after `logins_left` more logins.
+**After the 200:** on `web` the browser keeps the session in cookies that scripts can't read. A `mobile` app gets `access_token` and `refresh_token` and sends `Authorization: Bearer <access_token>`. Keep `refresh_nonce` (web) or `refresh_token` (mobile) for the refresh. If the 200 has `mfa_setup`, tell the person that they'll need MFA from `until` on, or after `logins_left` more logins.
+
+## After the login
+
+| You want | Call | Signed by the device |
+|---|---|---|
+| know who is signed in | `GET /v1/session` | no |
+| stay signed in | `POST /v1/session/refresh`, before `expires_at` | **yes**, as `shinkai/v1/session/refresh` |
+| sign out this device | `POST /v1/logout` | no |
+| sign out every device of the person | `POST /v1/logout/all` | no |
+
+The access token lasts 1 hour. A refresh gives a new access token and a new refresh token, until `refresh_until`: 7 days after the login by default. Then the person logs in again. All rules: [Session](modules/session/README.md#refresh), [Logout](modules/logout/README.md).
+
+**Refresh, mobile.** The refresh token is in the body, and the body is signed:
+
+```json
+{ "refresh_token": "<43 characters>" }
+```
+
+The 200 has the same fields as a login. **Store both new tokens at once: the old ones are dead.**
+
+**Refresh, web.** The browser sends the cookie by itself. Your script can't read it, so it signs `refresh_nonce` from the last login or refresh:
+
+```json
+{ "refresh_nonce": "<43 characters>" }
+```
+
+```js
+async function refresh() {
+  let res = await post('/v1/session/refresh', { refresh_nonce: nonce })  // signed as shinkai/v1/session/refresh
+  if (res.status === 409) {                                               // another tab was first, or the page was reloaded
+    nonce = res.body.errors[0].meta.refresh_nonce
+    res = await post('/v1/session/refresh', { refresh_nonce: nonce })
+  }
+  if (res.status === 200) nonce = res.body.refresh_nonce                  // the cookies are set already
+  else if (res.status === 401) showLogin()
+  return res
+}
+```
+
+| Answer | What to do |
+|---|---|
+| 200 | keep the new tokens or the new `refresh_nonce` |
+| 409 `SESSION-NONCE-OLD` | `web` only. Sign `meta.refresh_nonce` and call again. This is normal with two tabs and after a reload: a page that knows no nonce sends `{}` and gets one |
+| 401 `SESSION-INVALID` | the session is over: show the login |
+| 429 `SESSION-RATE-LIMITED` | wait `Retry-After` seconds |
+| 500 `SESSION-FAILED`, or no answer at all | send **the same** call again. For 60 seconds the old refresh token still works, so a lost answer costs nothing |
+
+- **Never send a refresh with a wrong or missing signature.** The server then takes the refresh token for stolen and ends the session.
+- The device key must be the one of the login. A device that lost its key can't refresh: the person logs in again, as on a new device.
+- The nonce is not a secret, but it is worth nothing without the key. Keep it where your page finds it again, or ask for it with `{}`.
+
+**Logout.** No body, no signature.
+
+| | `web` | `mobile` |
+|---|---|---|
+| Call | `POST /v1/logout` with the cookies and your `Origin` | `POST /v1/logout` with `Authorization: Bearer <refresh_token>`. The access token works too |
+| 204 | signed out, and the answer removes both cookies | signed out: forget both tokens |
+
+A 204 also comes when there was no session, so it is safe to call twice. After a 500 the person is **not** signed out: try again. `POST /v1/logout/all` ends every session of the person, on all devices. It needs the access token of a session that works, and answers 401 without one.
 
 ## When something is wrong
 
@@ -315,36 +377,38 @@ Every error looks like this, as `application/vnd.api+json`. Decide by `code`; `t
 | `PIN-VALIDATION` | the new PIN is too simple: ask for another one | still works |
 | `LOGIN-EXPIRED`, `PIN-LOCKED`, `MFA-LOCKED` | start again with `/login`. After 9 wrong authenticator codes or 4 wrong PINs the login ends | dead |
 | any 429 | wait `Retry-After` seconds. Without that header, only your support can help | still works until it expires |
-| `LOGIN-BUSY` | try the same call again after a moment | still works |
+| `LOGIN-BUSY` | send the same call again after `Retry-After` seconds | still works |
 | `LOGIN-STEP-UNAVAILABLE` | this person can't do the step, for example without a verified email: show your support | can't go on |
 | `LOGIN-VALIDATION` | a mistake in the app, or a device with the wrong time (`meta.server_time`). In the first step also a wrong signature | still works |
 | `LOGIN-METHOD-OFF` | this first step isn't in the config: ask `GET /v1/login/options` | none yet |
 | `ORIGIN-FORBIDDEN` | the `Origin` doesn't fit: check `public_origin`, `trusted_origins` and the device type | still works |
 | `LOGIN-FAILED`, `SESSION-FAILED` | a problem of the server: try again later. Never treat it as signed in | may still work |
 | `SESSION-INVALID` | not signed in: start with `/login` | |
+| `SESSION-NONCE-OLD` | a refresh from a browser: sign `meta.refresh_nonce` and call again | |
+| `SESSION-VALIDATION`, `SESSION-RATE-LIMITED` | a refresh or logout: a mistake in the app, or too many calls from this IP address. Wait `Retry-After` seconds | |
 | `MFA-REQUIRED` | a page of your own app asks for a recent MFA proof: log in again. It helps only people who have an authenticator, or if the config requires MFA | |
 
 All codes are in [HTTP conventions](architecture/http.md#errors). Three things that may surprise you:
 
 - A wrong or missing signature in a call **with a ticket** gives `LOGIN-EXPIRED`, not `LOGIN-VALIDATION`. If a fresh ticket is "expired", check your signature first.
 - A code that is too old, used up or never asked for gives `LOGIN-CODE-INVALID`, like a wrong one.
-- `LOGIN-BUSY` has no `Retry-After`.
+- A refresh is the only call where a wrong signature costs more than the call: it ends the session.
 
 Three things people get wrong:
 
 1. **The ticket changes after each correct `/step`.** The old one is dead. `/challenge` and `/setup` keep it.
 2. **202 isn't "signed in".** Test for 200, not for "2xx".
-3. **A ticket lives for 15 minutes** after the last correct step (`expires_in`), and 1 hour in total.
+3. **A ticket lives for 15 minutes** after the last correct step, and 1 hour in total. `expires_in` says how many seconds are really left.
 
 ## Signing
 
 Each device makes one key pair (ECDSA P-256) and keeps it. That is why a stolen ticket is useless on another device.
 
-One rule for all four calls: the header `Device-Signature` holds the signature over 2 lines, separated by `\n`.
+One rule for all five signed calls: the header `Device-Signature` holds the signature over 2 lines, separated by `\n`.
 
 | Line | What |
 |---|---|
-| 1 | the name of the call: `shinkai/v1/login`, `shinkai/v1/login/step`, `shinkai/v1/login/challenge` or `shinkai/v1/login/setup` |
+| 1 | the name of the call: `shinkai/v1/login`, `shinkai/v1/login/step`, `shinkai/v1/login/challenge`, `shinkai/v1/login/setup` or `shinkai/v1/session/refresh` |
 | 2 | the SHA-256 of the body exactly as you send it, as base64url |
 
 So every byte of every body is signed, the password and the first call too. In the first call the body also holds `device`:
