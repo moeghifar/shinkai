@@ -635,15 +635,78 @@ func TestStoreCount(t *testing.T) {
 
 	// giving back
 	tries := func() int { return scanOne[int](e, `SELECT tries FROM shinkai_attempts WHERE lookup_hash = $1`, h) }
-	e.ok(e.TakeBack(ctx, "pw", h, 2)) // not the try that started the block
+	e.ok(e.TakeBack(ctx, "pw", h, 2, nil)) // not the try that started the block
 	e.is(tries(), 2)
 	e.is(count("pw", rule).OK, false)
 	e.sql(`UPDATE shinkai_attempts SET tries = 3`)
-	e.ok(e.TakeBack(ctx, "pw", h, 3)) // its own block
+	e.ok(e.TakeBack(ctx, "pw", h, 3, nil)) // its own block
 	e.is(count("pw", rule), Counted{OK: true, Tries: 3, BlockedFor: time.Minute})
 	e.sql(`UPDATE shinkai_attempts SET tries = 0`)
-	e.ok(e.TakeBack(ctx, "pw", h, 3))
+	e.ok(e.TakeBack(ctx, "pw", h, 3, nil))
 	e.is(tries(), 0)
+
+	// a try that was never checked (LOGIN-BUSY): count and block become what they would be without it
+	h = rnd()
+	e.is(count("busy", rule).Tries, 1)
+	e.is(count("busy", rule).Tries, 2) // this one waits for a place
+	e.is(count("busy", rule).BlockedFor, time.Minute)
+	e.ok(e.TakeBack(ctx, "busy", h, 2, nil)) // a right try ends no block of others
+	e.is(count("busy", rule).OK, false)
+	e.sql(`UPDATE shinkai_attempts SET tries = 3 WHERE kind = 'busy'`)
+	e.ok(e.TakeBack(ctx, "busy", h, 2, &rule))
+	e.is(tries(), 2)                                                                // two checked tries: no block
+	e.is(count("busy", rule), Counted{OK: true, Tries: 3, BlockedFor: time.Minute}) // the third checked one blocks again
+	e.ok(e.TakeBack(ctx, "busy", h, 1, &rule))
+	e.is(count("busy", rule).BlockedFor, time.Minute)
+	// where every try starts a wait, as for a PIN, the block of the try before is not given away
+	one := CountRule{TriesPerDelay: 1, Delays: []time.Duration{time.Minute, time.Hour}, FinalWait: 24 * time.Hour, ResetAfter: 100 * time.Hour}
+	h = rnd()
+	e.is(count("pin", one).BlockedFor, time.Minute) // waits for a place for longer than its own block
+	endBlock()
+	e.is(count("pin", one).BlockedFor, time.Hour) // checked and wrong
+	e.ok(e.TakeBack(ctx, "pin", h, 1, &one))
+	if c := count("pin", one); c.OK || c.Tries != 1 || !near(c.BlockedFor, time.Minute) {
+		t.Fatalf("one checked try must wait the first delay, not the second and not none: %+v", c)
+	}
+	endBlock()
+	e.is(count("pin", one), Counted{OK: true, Tries: 2, BlockedFor: time.Hour})
+	e.ok(e.TakeBack(ctx, "pin", h, 2, &one)) // the newest try itself
+	e.is(count("pin", one), Counted{OK: true, Tries: 2, BlockedFor: time.Hour})
+	locked := one
+	locked.LockAfter = 3
+	endBlock()
+	e.is(count("pin", locked).Forever, true)
+	e.ok(e.TakeBack(ctx, "pin", h, 1, &locked)) // two checked tries don't lock for ever
+	if c := count("pin", locked); c.OK || c.Forever || c.Tries != 2 {
+		t.Fatalf("%+v", c)
+	}
+	// 40 tries at once, 7 of them never checked: still exactly 3 checked ones before the block, in every order
+	for range 5 {
+		h = rnd()
+		var mu sync.Mutex
+		var all []int
+		e.race(40, func(int) (bool, error) {
+			c, err := e.Count(ctx, "pw", h, rule)
+			if c.OK {
+				mu.Lock()
+				all = append(all, c.Tries)
+				mu.Unlock()
+			}
+			return c.OK, err
+		})
+		checked := len(all)
+		e.race(2, func(i int) (bool, error) { return true, e.TakeBack(ctx, "pw", h, all[i], &rule) })
+		checked -= 2
+		for {
+			c, err := e.Count(ctx, "pw", h, rule)
+			e.ok(err)
+			if !c.OK {
+				break
+			}
+			checked++
+		}
+		e.is(checked, 3)
+	}
 
 	e.sql(`DELETE FROM shinkai_attempts`)
 	h2 := rnd()
@@ -681,8 +744,11 @@ func TestStoreLogins(t *testing.T) {
 
 	advance := func(old, new []byte, step string, a uuid.UUID) bool {
 		t.Helper()
-		ok, err := e.AdvanceLogin(ctx, old, new, step, a, 9, 15*time.Minute)
+		left, ok, err := e.AdvanceLogin(ctx, old, new, step, a, 9, 15*time.Minute)
 		e.ok(err)
+		if ok != (left > 0) || left > 15*time.Minute {
+			t.Fatal("time left:", left, ok)
+		}
 		return ok
 	}
 	e.is(advance(full.TicketHash, rnd(), "email_otp", id), false)    // done already
@@ -713,7 +779,18 @@ func TestStoreLogins(t *testing.T) {
 	e.is(e.StartCode(ctx, last, rnd(), rnd(), time.Now(), "email", "en"), ErrNoRow)
 
 	// races, also through the lock
-	e.is(e.race(40, func(int) (bool, error) { return e.AdvanceLogin(ctx, anon, rnd(), "a", id, 1, time.Minute) }), 1)
+	e.is(e.race(40, func(int) (bool, error) {
+		_, ok, err := e.AdvanceLogin(ctx, anon, rnd(), "a", id, 1, time.Minute)
+		return ok, err
+	}), 1)
+	// a login that takes long says how much of its hour is left, not the whole ticket_ttl
+	slow := e.newLogin(&id, 15*time.Minute)
+	e.sql(`UPDATE shinkai_logins SET created_at = now() - interval '58 minutes' WHERE ticket_hash = $1`, slow)
+	left, ok, err := e.AdvanceLogin(ctx, slow, rnd(), "pin", id, 1, 15*time.Minute)
+	e.ok(err)
+	if !ok || left > 2*time.Minute || left < time.Minute {
+		t.Fatal("time left of a slow login:", left, ok)
+	}
 	for _, locked := range []bool{false, true} {
 		ticket := e.newLogin(&id, time.Minute)
 		e.is(e.race(40, func(int) (won bool, err error) {
@@ -800,9 +877,13 @@ func TestStoreSessions(t *testing.T) {
 	put(b2) // the same device takes its own place
 	e.is(alive(b), false)
 	e.is(alive(c), true)
-	e.ok(e.EndSession(ctx, b2.AccessHash))
-	e.ok(e.EndSession(ctx, b2.AccessHash))
+	owner, err := e.EndSession(ctx, b2.AccessHash)
+	e.ok(err)
+	e.is(owner, id)
+	_, err = e.EndSession(ctx, b2.AccessHash)
+	e.is(err, ErrNoRow) // the row is gone, not only the tokens
 	e.is(alive(b2), false)
+	e.is(scanOne[int](e, `SELECT count(*) FROM shinkai_sessions WHERE id = $1`, b2.ID), 0)
 	d := testSession(id, 2, rnd())
 	put(d) // the signed-out place goes first, although c is older
 	e.is(alive(c), true)
@@ -819,7 +900,8 @@ func TestStoreSessions(t *testing.T) {
 		`UPDATE shinkai_sessions SET expires_at = now()`,
 	} {
 		var before NewSession
-		e.sql(`UPDATE shinkai_accounts SET status = 'active', session_version = 1`)
+		e.sql(`UPDATE shinkai_accounts SET status = 'active'`)
+		e.sql(`UPDATE shinkai_accounts SET session_version = 1`)
 		before = testSession(id, 2, rnd())
 		put(before)
 		e.is(alive(before), true)
@@ -836,6 +918,227 @@ func TestStoreSessions(t *testing.T) {
 	e.is(scanOne[int](e, `SELECT count(*) FROM shinkai_sessions WHERE device_type = 'web'`), 2)
 	put(testSession(id, 1, rnd()))
 	e.is(scanOne[int](e, `SELECT count(*) FROM shinkai_sessions WHERE device_type = 'web'`), 1)
+}
+
+// A status that is set with SQL ends the sessions for good: nothing comes back with the old status.
+func TestStoreStatusEndsSessions(t *testing.T) {
+	e, ctx := newStoreEnv(t, 5), t.Context()
+	id, other := e.account(), e.account()
+	version := func() (s, l int) {
+		e.ok(e.pool.QueryRow(ctx, `SELECT session_version, login_version FROM shinkai_accounts WHERE id = $1`, id).Scan(&s, &l))
+		return s, l
+	}
+	put := func(account uuid.UUID) NewSession {
+		s := testSession(account, 2, rnd())
+		s.SessionVersion = scanOne[int](e, `SELECT session_version FROM shinkai_accounts WHERE id = $1`, account)
+		_, err := e.PutSession(ctx, s)
+		e.ok(err)
+		return s
+	}
+	alive := func(s NewSession) bool {
+		_, err := e.SessionByAccess(ctx, s.AccessHash, 2, 1)
+		return err == nil
+	}
+	stays := put(other)
+	for _, c := range []struct{ change, back string }{
+		{`status = 'suspended'`, `status = 'active'`},
+		{`status = 'suspended', status_until = now() + interval '1 hour'`, `status_until = now() - interval '1 second'`}, // ends by itself
+		{`status = 'deactivated'`, `status = 'active', status_until = NULL`},
+		{`status = 'closing', status_until = now() + interval '1 day'`, `status = 'active', status_until = NULL`},
+	} {
+		s := put(id)
+		e.is(alive(s), true)
+		sv, lv := version()
+		e.sql(`UPDATE shinkai_accounts SET `+c.change+` WHERE id = $1`, id)
+		e.is(alive(s), false)
+		e.sql(`UPDATE shinkai_accounts SET `+c.back+` WHERE id = $1`, id)
+		e.is(scanOne[string](e, `SELECT shinkai_account_status(status, status_until) FROM shinkai_accounts WHERE id = $1`, id), "active")
+		e.is(alive(s), false) // active again, and still signed out
+		_, err := e.RefreshSession(ctx, SessionRefresh{ID: s.ID, AccountID: id, Old: s.RefreshHash, AccessHash: rnd(), RefreshHash: rnd(),
+			AccessTTL: time.Hour, MaxAge: time.Hour, Idle: time.Hour, Web: 2, Mobile: 1})
+		e.is(err, ErrNoRow)
+		e.is(scanOne[int](e, `SELECT count(*) FROM shinkai_sessions WHERE account_id = $1`, id), 0)
+		if s2, l2 := version(); s2 <= sv || l2 <= lv {
+			t.Fatal("versions not raised:", c.change, sv, s2, lv, l2)
+		}
+	}
+	sv, lv := version()
+	e.sql(`UPDATE shinkai_accounts SET status = 'active', locale = 'id' WHERE id = $1`, id) // the same status: nothing changes
+	e.sql(`UPDATE shinkai_accounts SET status = 'suspended', session_version = session_version + 1, login_version = login_version + 1 WHERE id = $1`, id)
+	if s2, l2 := version(); s2 != sv+1 || l2 != lv+1 {
+		t.Fatal("an update that raises the versions itself:", s2, l2)
+	}
+	e.is(alive(stays), true)
+}
+
+// Refresh replaces both tokens in one statement, only while the session is alive.
+func TestStoreRefresh(t *testing.T) {
+	e, ctx := newStoreEnv(t, 40), t.Context()
+	id := e.account()
+	s := testSession(id, 2, rnd())
+	first, err := e.PutSession(ctx, s)
+	e.ok(err)
+	next := func(old []byte) SessionRefresh {
+		return SessionRefresh{ID: s.ID, AccountID: id, Old: old, AccessHash: rnd(), RefreshHash: rnd(), AccessTTL: time.Hour, MaxAge: 168 * time.Hour,
+			Idle: 100 * time.Hour, Retry: time.Minute, Web: 2, Mobile: 1, UserAgent: "Firefox", IPHash: rnd()}
+	}
+	refresh := func(r SessionRefresh) bool {
+		t.Helper()
+		_, err := e.RefreshSession(ctx, r)
+		if err != nil && !errors.Is(err, ErrNoRow) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+	alive := func(access []byte) bool {
+		t.Helper()
+		_, err := e.SessionByAccess(ctx, access, 2, 1)
+		return err == nil
+	}
+	found, err := e.SessionByRefresh(ctx, s.RefreshHash)
+	e.ok(err)
+	if found.ID != s.ID || found.AccountID != id || found.DeviceType != "web" || !bytes.Equal(found.DeviceKey, s.DeviceKey) {
+		t.Fatalf("%+v", found)
+	}
+	_, err = e.SessionByRefresh(ctx, s.AccessHash)
+	e.is(err, ErrNoRow) // an access token is no refresh token
+
+	r1 := next(s.RefreshHash)
+	row, err := e.RefreshSession(ctx, r1)
+	e.ok(err)
+	if row.ID != s.ID || row.AccountID != id || !row.CreatedAt.Equal(first.CreatedAt) || !row.MFAProvedAt.Equal(first.CreatedAt) ||
+		!row.RefreshedAt.Equal(row.Now) || !row.RefreshedAt.After(first.CreatedAt) || row.ExpiresAt.Sub(row.Now) != time.Hour {
+		t.Fatalf("%+v", row)
+	}
+	e.is(alive(s.AccessHash), false) // the old access token ends with the refresh
+	e.is(alive(r1.AccessHash), true)
+	e.is(scanOne[bool](e, `SELECT user_agent = 'Firefox' AND last_ip_hash = $1 FROM shinkai_sessions`, r1.IPHash), true)
+
+	// the answer was lost: the old token gives another pair within retry_window, and the lost pair is dead
+	r2 := next(s.RefreshHash)
+	e.is(refresh(r2), true)
+	e.is(alive(r1.AccessHash), false)
+	e.is(alive(r2.AccessHash), true)
+	e.is(refresh(next(r1.RefreshHash)), false)
+	e.is(scanOne[bool](e, `SELECT refreshed_at = $1 FROM shinkai_sessions`, row.RefreshedAt), true) // the window doesn't move
+	e.sql(`UPDATE shinkai_sessions SET refreshed_at = refreshed_at - interval '61 seconds'`)
+	e.is(refresh(next(s.RefreshHash)), false) // too late
+	_, err = e.SessionByRefresh(ctx, s.RefreshHash)
+	e.ok(err) // still found: a wrong device key with it ends the session
+	e.is(alive(r2.AccessHash), true)
+	cur := next(r2.RefreshHash)
+	e.is(refresh(cur), true)
+	_, err = e.SessionByRefresh(ctx, s.RefreshHash)
+	e.is(err, ErrNoRow) // two tokens back
+	wrong := next(cur.RefreshHash)
+	wrong.ID = uuid.New()
+	e.is(refresh(wrong), false)
+
+	for _, c := range []struct{ name, change, undo string }{
+		{"max_age", `UPDATE shinkai_sessions SET created_at = created_at - interval '168 hours'`, `UPDATE shinkai_sessions SET created_at = created_at + interval '168 hours'`},
+		{"idle_timeout", `UPDATE shinkai_sessions SET refreshed_at = refreshed_at - interval '100 hours'`, `UPDATE shinkai_sessions SET refreshed_at = refreshed_at + interval '100 hours'`},
+		{"session_version", `UPDATE shinkai_accounts SET session_version = session_version + 1`, `UPDATE shinkai_accounts SET session_version = session_version - 1`},
+		{"place above the limit", `UPDATE shinkai_sessions SET slot = 3`, `UPDATE shinkai_sessions SET slot = 1`},
+	} {
+		e.sql(c.change)
+		if refresh(next(cur.RefreshHash)) {
+			t.Fatal("refreshed although ended by", c.name)
+		}
+		e.sql(c.undo)
+	}
+	// never later than login + max_age
+	e.sql(`UPDATE shinkai_sessions SET created_at = created_at - interval '167 hours 30 minutes'`)
+	r := next(cur.RefreshHash)
+	row, err = e.RefreshSession(ctx, r)
+	e.ok(err)
+	if d := row.ExpiresAt.Sub(row.Now); d > 30*time.Minute || d < 29*time.Minute || !row.ExpiresAt.Equal(row.CreatedAt.Add(168*time.Hour)) {
+		t.Fatal("the access token outlives the session:", d)
+	}
+	e.sql(`UPDATE shinkai_sessions SET created_at = created_at + interval '167 hours 30 minutes'`)
+	cur = r
+
+	// 40 at once: exactly one pair works afterwards
+	race := func(retry time.Duration) int {
+		all := make([]SessionRefresh, 40)
+		won := e.race(40, func(i int) (bool, error) {
+			all[i] = next(cur.RefreshHash)
+			all[i].Retry = retry
+			_, err := e.RefreshSession(ctx, all[i])
+			if errors.Is(err, ErrNoRow) {
+				return false, nil
+			}
+			return err == nil, err
+		})
+		pairs := 0
+		for _, r := range all {
+			a := alive(r.AccessHash)
+			if a != scanOne[bool](e, `SELECT EXISTS (SELECT 1 FROM shinkai_sessions WHERE refresh_hash = $1)`, r.RefreshHash) {
+				t.Fatal("half a pair works")
+			}
+			if a {
+				pairs++
+				cur = r
+			}
+		}
+		e.is(pairs, 1)
+		e.is(scanOne[int](e, `SELECT count(*) FROM shinkai_sessions`), 1)
+		return won
+	}
+	e.is(race(time.Minute), 40) // each one got an answer: the first, then 39 times a lost answer
+	e.is(race(0), 1)            // without retry_window only the first
+
+	// refresh against the end of all sessions, in both orders: nobody stays signed in
+	for range 10 {
+		s := testSession(id, 2, rnd())
+		s.SessionVersion = scanOne[int](e, `SELECT session_version FROM shinkai_accounts WHERE id = $1`, id)
+		_, err := e.PutSession(ctx, s)
+		e.ok(err)
+		rs := make([]SessionRefresh, 8)
+		e.race(9, func(i int) (bool, error) {
+			if i == 8 {
+				return true, e.EndSessions(ctx, id)
+			}
+			rs[i] = SessionRefresh{ID: s.ID, AccountID: id, Old: s.RefreshHash, AccessHash: rnd(), RefreshHash: rnd(), AccessTTL: time.Hour,
+				MaxAge: time.Hour, Idle: time.Hour, Retry: time.Minute, Web: 2, Mobile: 1}
+			_, err := e.RefreshSession(ctx, rs[i])
+			if errors.Is(err, ErrNoRow) {
+				err = nil
+			}
+			return true, err
+		})
+		for _, r := range rs {
+			e.is(alive(r.AccessHash), false)
+		}
+		e.is(alive(s.AccessHash), false)
+	}
+}
+
+// The list of devices: only sessions that work or can be refreshed, the newest first.
+func TestStoreSessionList(t *testing.T) {
+	e, ctx := newStoreEnv(t, 5), t.Context()
+	id, other := e.account(), e.account()
+	put := func(account uuid.UUID, kind, agent string) NewSession {
+		s := testSession(account, 3, rnd())
+		s.DeviceType, s.UserAgent, s.IPHash = kind, agent, rnd()
+		_, err := e.PutSession(ctx, s)
+		e.ok(err)
+		return s
+	}
+	web, phone := put(id, "web", "Firefox"), put(id, "mobile", "")
+	old, idle, dead := put(id, "web", "old"), put(id, "web", "idle"), put(id, "mobile", "above the limit")
+	put(other, "web", "somebody else")
+	e.sql(`UPDATE shinkai_sessions SET created_at = now() - interval '8 days' WHERE id = $1`, old.ID)
+	e.sql(`UPDATE shinkai_sessions SET refreshed_at = now() - interval '3 days', expires_at = now() WHERE id = $1`, idle.ID)
+	e.sql(`UPDATE shinkai_sessions SET expires_at = now() WHERE id = $1`, web.ID) // can still be refreshed
+	list, err := e.Sessions(ctx, id, 3, 1, 168*time.Hour, 48*time.Hour)
+	e.ok(err)
+	if len(list) != 2 || list[0].SessionID != phone.ID || list[1].SessionID != web.ID || list[1].UserAgent != "Firefox" || list[0].UserAgent != "" ||
+		list[1].DeviceType != "web" || list[0].CreatedAt.IsZero() || list[1].RefreshedAt.IsZero() || list[0].Current {
+		t.Fatalf("%+v, want without %s", list, dead.ID)
+	}
+	list, err = e.Sessions(ctx, uuid.New(), 3, 1, time.Hour, time.Hour)
+	e.ok(err)
+	e.is(len(list), 0)
 }
 
 func (e storeEnv) place(lane string, ticket []byte, known bool) Place {
@@ -963,7 +1266,7 @@ func TestStoreCodes(t *testing.T) {
 	e.ok(e.StartCode(ctx, ticket, p.Lookup, salt, r.At, "email", "en"))
 	next := rnd()
 	id := e.account()
-	ok, err := e.AdvanceLogin(ctx, ticket, next, "email_otp", id, 1, time.Minute)
+	_, ok, err := e.AdvanceLogin(ctx, ticket, next, "email_otp", id, 1, time.Minute)
 	e.ok(err)
 	e.is(ok, true)
 	_, err = e.CountCode(ctx, next, time.Minute, 5)
@@ -1333,39 +1636,54 @@ func TestStorePurge(t *testing.T) {
 	count("old", rnd(), `reset_at = now()`)
 	count("zero", rnd(), `tries = 1`)
 	e.sql(`UPDATE shinkai_attempts SET lookup_hash = $1 WHERE kind = 'zero'`, zero)
-	e.ok(e.TakeBack(ctx, "zero", zero, 1))
+	e.ok(e.TakeBack(ctx, "zero", zero, 1, nil))
 	count("leaving", mail, `tries = 1`)
 	count("shared", shared, `tries = 1`)
 	count("young", rnd(), `reset_at = now() + interval '1 minute'`)
 	count("banned", rnd(), `reset_at = now() - interval '9 days', banned_until = now() + interval '1 hour'`)
 	count("forever", rnd(), `reset_at = now() - interval '9 days', banned_until = 'infinity'`)
+	// what is blocked for ever goes with its account: the count of its address, and those of the account and its devices
+	count("leaving for ever", mail, `banned_until = 'infinity'`)
+	count("leaving blocked", mail, `banned_until = now() + interval '1 hour'`) // a running block is not ended by closing
+	for kind, account := range map[string]uuid.UUID{"pin of leaving": leave, "device:pin of leaving": leave, "pin of staying": stay} {
+		_, err := e.Count(ctx, kind, rnd(), CountRule{TriesPerDelay: 9, ResetAfter: time.Hour, AccountID: &account})
+		e.ok(err)
+		e.sql(`UPDATE shinkai_attempts SET banned_until = 'infinity' WHERE kind = $1`, kind)
+	}
 
 	good, out, stale := testSession(stay, 9, rnd()), testSession(stay, 9, rnd()), testSession(stay, 9, rnd())
-	expired := testSession(stay, 9, rnd()) // can still be refreshed
-	for _, s := range []NewSession{good, out, stale, expired} {
+	expired, idle := testSession(stay, 9, rnd()), testSession(stay, 9, rnd())
+	for _, s := range []NewSession{good, out, stale, expired, idle} {
 		_, err := e.PutSession(ctx, s)
 		e.ok(err)
 	}
-	e.ok(e.EndSession(ctx, out.AccessHash))
-	e.sql(`UPDATE shinkai_sessions SET created_at = now() - interval '32 days' WHERE id = $1`, stale.ID)
-	e.sql(`UPDATE shinkai_sessions SET expires_at = now() WHERE id = $1`, expired.ID)
-
-	n, err := e.Purge(ctx)
+	_, err := e.EndSession(ctx, out.AccessHash)
 	e.ok(err)
-	// logins 2501, factor, place, notice, 2 counts, session, account. The count of the account isn't in the number.
-	e.is(n, int64(2501+1+1+1+2+1+1))
+	e.sql(`UPDATE shinkai_sessions SET created_at = now() - interval '8 days' WHERE id = $1`, stale.ID)
+	e.sql(`UPDATE shinkai_sessions SET expires_at = now() WHERE id = $1`, expired.ID) // can still be refreshed
+	e.sql(`UPDATE shinkai_sessions SET expires_at = now(), refreshed_at = now() - interval '49 hours' WHERE id = $1`, idle.ID)
+	for _, age := range []string{"89 days", "91 days"} {
+		e.ok(e.TouchDevice(ctx, stay, rnd()))
+		e.sql(`UPDATE shinkai_devices SET last_login_at = now() - $1::text::interval WHERE last_login_at > now() - interval '1 minute'`, age)
+	}
+
+	n, err := e.Purge(ctx, 168*time.Hour, 48*time.Hour)
+	e.ok(err)
+	// 2 sessions, a device, logins 2501, factor, place, notice, 2 counts, account. The counts of the account aren't in the number.
+	e.is(n, int64(2+1+2501+1+1+1+2+1))
 	for _, c := range []struct{ got, want string }{
 		{`SELECT count(*)::text FROM shinkai_logins`, "1"},
 		{`SELECT count(*)::text FROM shinkai_factors`, "3"},
 		{`SELECT count(*)::text FROM shinkai_otp`, "1"},
 		{`SELECT string_agg(status, ',' ORDER BY status) FROM shinkai_notices`, "sent,waiting,waiting"},
-		{`SELECT string_agg(kind, ',' ORDER BY kind) FROM shinkai_attempts`, "banned,forever,shared,young"},
-		{`SELECT count(*)::text FROM shinkai_sessions`, "3"},
+		{`SELECT string_agg(kind, ',' ORDER BY kind) FROM shinkai_attempts`, "banned,forever,leaving blocked,pin of staying,shared,young"},
+		{`SELECT count(*)::text FROM shinkai_sessions`, "2"},
+		{`SELECT count(*)::text FROM shinkai_devices`, "1"},
 		{`SELECT count(*)::text FROM shinkai_accounts`, "2"},
 	} {
 		e.is(scanOne[string](e, c.got), c.want)
 	}
-	n, err = e.Purge(ctx)
+	n, err = e.Purge(ctx, 168*time.Hour, 48*time.Hour)
 	e.ok(err)
 	e.is(n, int64(0))
 }
@@ -1403,7 +1721,7 @@ func TestStoreIndexes(t *testing.T) {
 	for i, err := range []error{
 		e.RewrapKey(ctx, 1, "w"), e.VerifyIdentifier(ctx, id, "email"), e.Rehash(ctx, id, "a", "b", 1), e.SetPIN(ctx, id, nil, 1),
 		e.SetLocked(ctx, id, nil, ""), e.NoteLogin(ctx, id, true), e.TouchDevice(ctx, id, h), e.ForgetDevices(ctx, id), e.EndSessions(ctx, id),
-		e.TakeBack(ctx, "k", h, 1), e.ClearCounts(ctx, []string{"k"}, [][]byte{h}), e.TrimSessions(ctx, id, "web", 1), e.EndSession(ctx, h),
+		e.TakeBack(ctx, "k", h, 1, nil), e.ClearCounts(ctx, []string{"k"}, [][]byte{h}), e.TrimSessions(ctx, id, "web", 1),
 		e.EndCode(ctx, h), e.ResetPlace(ctx, h, d), e.FinishCode(ctx, OTPJob{Lookup: h, TicketHash: h}, "sent", "", 0),
 		e.SentNotice(ctx, NoticeJob{Lookup: h}, d, 1), e.RetryNotice(ctx, NoticeJob{Lookup: h}, d, true, ""),
 		e.ReplaceRecoveryCodes(ctx, id, [][]byte{h}), e.DeleteFactors(ctx, id),
@@ -1429,10 +1747,14 @@ func TestStoreIndexes(t *testing.T) {
 	_, _ = e.Identity(ctx, id)
 	_, _ = e.Devices(ctx, id)
 	_, _ = e.Login(ctx, h)
-	_, _ = e.AdvanceLogin(ctx, h, h, "x", id, 1, d)
+	_, _, _ = e.AdvanceLogin(ctx, h, h, "x", id, 1, d)
 	_, _ = e.DeleteLogin(ctx, h)
 	_ = e.SetSetupFactor(ctx, h, id)
 	_, _ = e.SessionByAccess(ctx, h, 1, 1)
+	_, _ = e.SessionByRefresh(ctx, h)
+	_, _ = e.RefreshSession(ctx, SessionRefresh{ID: id, Old: h, AccessHash: rnd(), RefreshHash: rnd(), AccessTTL: d, MaxAge: d, Idle: d, Retry: d})
+	_, _ = e.Sessions(ctx, id, 1, 1, d, d)
+	_, _ = e.EndSession(ctx, h)
 	_, _ = e.CountCode(ctx, h, d, 1)
 	_, _ = e.ClaimNotice(ctx, d)
 	_, _ = e.Factors(ctx, id, "totp")
@@ -1466,7 +1788,7 @@ func TestStoreIndexes(t *testing.T) {
 		}
 		checked++
 	}
-	if checked < 48 {
+	if checked < 51 {
 		t.Error("statements checked:", checked)
 	}
 }
@@ -1479,8 +1801,12 @@ func TestStorePurgeUsesIndexes(t *testing.T) {
 	defer func() { _ = tx.Rollback(ctx) }()
 	_, err = tx.Exec(ctx, `SET LOCAL enable_seqscan = off`) // the test tables are too small for an index to pay off
 	e.ok(err)
-	for _, sql := range purgeSQL {
-		rows, err := tx.Query(ctx, `EXPLAIN `+sql)
+	for i, sql := range purgeSQL {
+		var args []any
+		if i < 2 {
+			args = []any{time.Hour}
+		}
+		rows, err := tx.Query(ctx, `EXPLAIN `+sql, args...)
 		e.ok(err)
 		plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		e.ok(err)

@@ -135,3 +135,5 @@ Tested with 100 million accounts in one PostgreSQL:
 - several servers behind a real proxy, and a database on another machine
 - real traffic patterns
 - the load and scale tools after the change of the first-call signature on 2026-12-30: they compile, the numbers above are from before. The change adds no query and no hash.
+- refresh and logout: a refresh is one shared read and one write, a logout one write. Neither was measured
+- the clean-up and the size of the tables after table version 3: it has three more indexes and three more statements, for sessions that ran out and for known devices. Each statement uses an index, which a test checks, but the 5 ms above were measured before

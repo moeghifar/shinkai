@@ -1,5 +1,6 @@
 // A command-line client that logs in like a mobile app: it makes a device key, signs every call and follows
-// `next` until the server answers 200.
+// `next` until the server answers 200. Then it gets new tokens with a refresh, as an app does before the access
+// token ends, and signs out.
 //
 // Start a server first, see README.md, then:
 //
@@ -70,6 +71,20 @@ func main() {
 	}
 	fmt.Printf("Signed in as account %s with %s, AAL%d, until %s\n",
 		info.AccountID, strings.Join(info.Methods, " + "), info.AAL, info.ExpiresAt.Local().Format(time.DateTime))
+
+	fresh, err := c.refresh(signedIn.RefreshToken)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("New tokens without a new login, until %s. A refresh works until %s\n",
+		fresh.ExpiresAt.Local().Format(time.DateTime), fresh.RefreshUntil.Local().Format(time.DateTime))
+	if err := c.logout(fresh.RefreshToken); err != nil {
+		log.Fatal(err)
+	}
+	if _, err := c.session(fresh.AccessToken); err == nil {
+		log.Fatal("the session still works after the logout")
+	}
+	fmt.Println("Signed out")
 }
 
 func checkURL(base string) error {
@@ -274,6 +289,41 @@ func (c *client) send(path string, body []byte, signature string) (*answer, erro
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Device-Signature", signature)
 	return c.do(req)
+}
+
+// refresh trades the refresh token for a new pair. The device signs the body, so the token alone is useless
+// to a thief. Keep the new pair: the old tokens are dead. A browser sends {"refresh_nonce": ...} and its cookie instead.
+func (c *client) refresh(token shinkai.Secret) (*shinkai.SignedIn, error) {
+	body, err := json.Marshal(map[string]string{"refresh_token": string(token)})
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.send("/v1/session/refresh", body, c.dev.SignCall("shinkai/v1/session/refresh", body))
+	if err != nil {
+		return nil, err
+	}
+	if res.status != http.StatusOK {
+		return nil, res.problem()
+	}
+	var s shinkai.SignedIn
+	return &s, json.Unmarshal(res.body, &s)
+}
+
+// logout ends the session of this token. The refresh token names it also after the access token ran out.
+func (c *client) logout(token shinkai.Secret) error {
+	req, err := http.NewRequest(http.MethodPost, c.base+"/v1/logout", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+string(token))
+	res, err := c.do(req)
+	if err != nil {
+		return err
+	}
+	if res.status != http.StatusNoContent {
+		return res.problem()
+	}
+	return nil
 }
 
 func (c *client) session(token shinkai.Secret) (*shinkai.SessionInfo, error) {

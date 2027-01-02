@@ -3,6 +3,7 @@ package shinkai
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -256,8 +257,8 @@ const blockSQL = `CASE WHEN $7::int > 0 AND n >= $7::int THEN 'infinity'
     WHEN $5::interval IS NULL THEN 'infinity' ELSE c + $5::interval END`
 
 const countSQL = `
-INSERT INTO shinkai_attempts AS t (kind, lookup_hash, tries, banned_until, updated_at, reset_at)
-SELECT $1, $2, n, ` + blockSQL + `, c, c + $6::interval FROM (SELECT clock_timestamp() AS c, 1 AS n) x
+INSERT INTO shinkai_attempts AS t (kind, lookup_hash, tries, banned_until, updated_at, reset_at, account_id)
+SELECT $1, $2, n, ` + blockSQL + `, c, c + $6::interval, $8::uuid FROM (SELECT clock_timestamp() AS c, 1 AS n) x
 ON CONFLICT (kind, lookup_hash) DO UPDATE SET (tries, banned_until, updated_at, reset_at) = (
     SELECT n, ` + blockSQL + `, c, c + $6::interval
     FROM (SELECT clock_timestamp() AS c, CASE
@@ -274,7 +275,7 @@ func (s *pgxStore) Count(ctx context.Context, kind string, hash []byte, r CountR
 		final = &r.FinalWait
 	}
 	c := Counted{OK: true}
-	err := s.db.QueryRow(ctx, countSQL, kind, hash, r.TriesPerDelay, r.Delays, final, r.ResetAfter, r.LockAfter).
+	err := s.db.QueryRow(ctx, countSQL, kind, hash, r.TriesPerDelay, r.Delays, final, r.ResetAfter, r.LockAfter, r.AccountID).
 		Scan(&c.Tries, &c.Forever, &c.BlockedFor)
 	if err == nil {
 		return c, nil
@@ -296,12 +297,25 @@ FROM shinkai_attempts WHERE kind = $1 AND lookup_hash = $2`, kind, hash).Scan(&c
 	return c, nil
 }
 
-func (s *pgxStore) TakeBack(ctx context.Context, kind string, hash []byte, n int) error {
-	return s.exec(ctx, `
-UPDATE shinkai_attempts
-SET tries = tries - 1, banned_until = CASE WHEN tries = $3 THEN NULL ELSE banned_until END,
-    reset_at = CASE WHEN tries = 1 THEN clock_timestamp() ELSE reset_at END
-WHERE kind = $1 AND lookup_hash = $2 AND tries > 0`, kind, hash, n)
+var takeBackSQL = `
+UPDATE shinkai_attempts t
+SET tries = t.tries - 1,
+    banned_until = CASE WHEN t.tries = $3 THEN NULL
+        WHEN $8::boolean THEN (SELECT ` + strings.NewReplacer("$3::int", "$4::int", "$4::interval[]", "$5::interval[]", "$5::interval", "$6::interval").Replace(blockSQL) + `
+            FROM (SELECT t.tries - 1 AS n, t.updated_at AS c) x)
+        ELSE t.banned_until END,
+    reset_at = CASE WHEN t.tries = 1 THEN clock_timestamp() ELSE t.reset_at END
+WHERE kind = $1 AND lookup_hash = $2 AND tries > 0`
+
+func (s *pgxStore) TakeBack(ctx context.Context, kind string, hash []byte, n int, busy *CountRule) error {
+	var r CountRule
+	var final *time.Duration
+	if busy != nil {
+		if r = *busy; r.FinalWait > 0 {
+			final = &r.FinalWait
+		}
+	}
+	return s.exec(ctx, takeBackSQL, kind, hash, n, max(r.TriesPerDelay, 1), r.Delays, final, r.LockAfter, busy != nil)
 }
 
 func (s *pgxStore) CountBlocked(ctx context.Context, kind string, hash []byte, lockAfter int) error {
@@ -358,13 +372,18 @@ WITH l AS MATERIALIZED (SELECT `+loginColumns+`, expires_at FROM shinkai_logins 
 SELECT `+loginColumns+` FROM l WHERE expires_at > clock_timestamp()`, ticketHash)
 }
 
-func (s *pgxStore) AdvanceLogin(ctx context.Context, ticketHash, newHash []byte, step string, accountID uuid.UUID, loginVersion int, ttl time.Duration) (bool, error) {
-	return s.changed(ctx, `
+func (s *pgxStore) AdvanceLogin(ctx context.Context, ticketHash, newHash []byte, step string, accountID uuid.UUID, loginVersion int, ttl time.Duration) (left time.Duration, ok bool, err error) {
+	err = s.db.QueryRow(ctx, `
 UPDATE shinkai_logins
 SET ticket_hash = $2, done = done || $3::text, account_id = $4, login_version = $5, challenge = NULL, code_at = NULL,
     setup_factor = NULL, expires_at = least(clock_timestamp() + $6::interval, created_at + interval '1 hour')
 WHERE ticket_hash = $1 AND expires_at > clock_timestamp() AND NOT $3::text = ANY(done)
-    AND (account_id IS NULL OR account_id = $4)`, ticketHash, newHash, step, accountID, loginVersion, ttl)
+    AND (account_id IS NULL OR account_id = $4)
+RETURNING expires_at - clock_timestamp()`, ticketHash, newHash, step, accountID, loginVersion, ttl).Scan(&left)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	return left, err == nil, err
 }
 
 func (s *pgxStore) DeleteLogin(ctx context.Context, ticketHash []byte) (bool, error) {
@@ -384,7 +403,7 @@ func (s *pgxStore) PutSession(ctx context.Context, n NewSession) (SessionRow, er
 	var r SessionRow
 	err := s.db.QueryRow(ctx, `
 INSERT INTO shinkai_sessions (account_id, device_type, slot, id, session_version, device_key, access_hash, refresh_hash,
-    created_at, refreshed_at, expires_at, aal, methods, mfa_proved_at, email_proved_at)
+    created_at, refreshed_at, expires_at, aal, methods, mfa_proved_at, email_proved_at, user_agent, last_ip_hash)
 SELECT $1, $2, coalesce(
     (SELECT slot FROM shinkai_sessions WHERE account_id = $1 AND device_type = $2 AND device_key = $6 AND slot <= $3::int
      ORDER BY slot LIMIT 1),
@@ -393,39 +412,92 @@ SELECT $1, $2, coalesce(
     (SELECT slot FROM shinkai_sessions WHERE account_id = $1 AND device_type = $2 AND slot <= $3::int
      ORDER BY access_hash IS NOT NULL AND created_at > c - $13::interval, refreshed_at, slot LIMIT 1)),
     $4, $5, $6, $7, $8, c, c, c + least($9::interval, $13::interval), $10::smallint, $11::text[],
-    CASE WHEN $10::smallint = 2 THEN c END, CASE WHEN $12::boolean THEN c END
+    CASE WHEN $10::smallint = 2 THEN c END, CASE WHEN $12::boolean THEN c END, nullif($14::text, ''), $15::bytea
 FROM (SELECT clock_timestamp() AS c) x
 ON CONFLICT (account_id, device_type, slot) DO UPDATE SET
     id = excluded.id, session_version = excluded.session_version, device_key = excluded.device_key,
     access_hash = excluded.access_hash, refresh_hash = excluded.refresh_hash, previous_refresh_hash = NULL,
     created_at = excluded.created_at, refreshed_at = excluded.refreshed_at, expires_at = excluded.expires_at, aal = excluded.aal,
-    methods = excluded.methods, mfa_proved_at = excluded.mfa_proved_at, email_proved_at = excluded.email_proved_at
-RETURNING id, account_id, device_type, methods, aal, mfa_proved_at, created_at, expires_at, created_at`,
+    methods = excluded.methods, mfa_proved_at = excluded.mfa_proved_at, email_proved_at = excluded.email_proved_at,
+    user_agent = excluded.user_agent, last_ip_hash = excluded.last_ip_hash
+RETURNING `+sessionColumns+`, created_at`,
 		n.AccountID, n.DeviceType, n.Places, n.ID, n.SessionVersion, n.DeviceKey, n.AccessHash, n.RefreshHash,
-		n.AccessTTL, n.AAL, n.Methods, n.EmailProved, n.MaxAge).
-		Scan(&r.ID, &r.AccountID, &r.DeviceType, &r.Methods, &r.AAL, &r.MFAProvedAt, &r.CreatedAt, &r.ExpiresAt, &r.Now)
+		n.AccessTTL, n.AAL, n.Methods, n.EmailProved, n.MaxAge, n.UserAgent, n.IPHash).Scan(r.fields()...)
 	return r, err
 }
+
+const sessionColumns = `id, account_id, device_type, methods, aal, mfa_proved_at, created_at, refreshed_at, expires_at`
+
+func (r *SessionRow) fields() []any {
+	return []any{&r.ID, &r.AccountID, &r.DeviceType, &r.Methods, &r.AAL, &r.MFAProvedAt, &r.CreatedAt, &r.RefreshedAt, &r.ExpiresAt, &r.Now}
+}
+
+const sessionAliveSQL = ` AND s.session_version = a.session_version
+  AND s.slot <= CASE s.device_type WHEN 'web' THEN $2::int ELSE $3::int END
+  AND shinkai_account_status(a.status, a.status_until) = 'active'`
 
 func (s *pgxStore) SessionByAccess(ctx context.Context, accessHash []byte, web, mobile int) (*SessionRow, error) {
 	var r SessionRow
 	err := s.db.QueryRow(ctx, `
-SELECT s.id, s.account_id, s.device_type, s.methods, s.aal, s.mfa_proved_at, s.created_at, s.expires_at, clock_timestamp()
+SELECT s.id, s.account_id, s.device_type, s.methods, s.aal, s.mfa_proved_at, s.created_at, s.refreshed_at, s.expires_at, clock_timestamp()
 FROM shinkai_sessions s
 JOIN shinkai_accounts a ON a.id = s.account_id
-WHERE s.access_hash = $1 AND s.expires_at > clock_timestamp() AND s.session_version = a.session_version
-  AND s.slot <= CASE s.device_type WHEN 'web' THEN $2::int ELSE $3::int END
-  AND shinkai_account_status(a.status, a.status_until) = 'active'`, accessHash, web, mobile).
-		Scan(&r.ID, &r.AccountID, &r.DeviceType, &r.Methods, &r.AAL, &r.MFAProvedAt, &r.CreatedAt, &r.ExpiresAt, &r.Now)
+WHERE s.access_hash = $1 AND s.expires_at > clock_timestamp()`+sessionAliveSQL, accessHash, web, mobile).Scan(r.fields()...)
 	if err != nil {
 		return nil, pgxErr(err)
 	}
 	return &r, nil
 }
 
-func (s *pgxStore) EndSession(ctx context.Context, accessHash []byte) error {
-	return s.exec(ctx, `UPDATE shinkai_sessions SET access_hash = NULL, refresh_hash = NULL, previous_refresh_hash = NULL
-WHERE access_hash = $1`, accessHash)
+func (s *pgxStore) SessionByRefresh(ctx context.Context, refreshHash []byte) (*RefreshRow, error) {
+	var r RefreshRow
+	err := s.db.QueryRow(ctx, `SELECT id, account_id, device_type, device_key FROM shinkai_sessions
+WHERE refresh_hash = $1 OR previous_refresh_hash = $1 LIMIT 1`, refreshHash).Scan(&r.ID, &r.AccountID, &r.DeviceType, &r.DeviceKey)
+	if err != nil {
+		return nil, pgxErr(err)
+	}
+	return &r, nil
+}
+
+func (s *pgxStore) RefreshSession(ctx context.Context, n SessionRefresh) (*SessionRow, error) {
+	var r SessionRow
+	err := s.db.QueryRow(ctx, `
+UPDATE shinkai_sessions s SET access_hash = $4, refresh_hash = $5,
+    previous_refresh_hash = CASE WHEN s.refresh_hash = $6 THEN s.refresh_hash ELSE s.previous_refresh_hash END,
+    refreshed_at = CASE WHEN s.refresh_hash = $6 THEN c ELSE s.refreshed_at END,
+    expires_at = least(c + $7::interval, s.created_at + $8::interval),
+    user_agent = nullif($11::text, ''), last_ip_hash = $12::bytea
+FROM shinkai_accounts a, (SELECT clock_timestamp() AS c) x
+WHERE s.id = $1 AND a.id = s.account_id
+  AND (s.refresh_hash = $6 OR s.previous_refresh_hash = $6 AND s.refreshed_at > clock_timestamp() - $10::interval)
+  AND s.created_at > c - $8::interval AND s.refreshed_at > c - $9::interval`+sessionAliveSQL+`
+RETURNING s.id, s.account_id, s.device_type, s.methods, s.aal, s.mfa_proved_at, s.created_at, s.refreshed_at, s.expires_at, c`,
+		n.ID, n.Web, n.Mobile, n.AccessHash, n.RefreshHash, n.Old, n.AccessTTL, n.MaxAge, n.Idle, n.Retry, n.UserAgent, n.IPHash).
+		Scan(r.fields()...)
+	if err != nil {
+		return nil, pgxErr(err)
+	}
+	return &r, nil
+}
+
+func (s *pgxStore) EndSession(ctx context.Context, tokenHash []byte) (id uuid.UUID, err error) {
+	err = s.db.QueryRow(ctx, `DELETE FROM shinkai_sessions
+WHERE access_hash = $1 OR refresh_hash = $1 OR previous_refresh_hash = $1 RETURNING account_id`, tokenHash).Scan(&id)
+	return id, pgxErr(err)
+}
+
+func (s *pgxStore) Sessions(ctx context.Context, id uuid.UUID, web, mobile int, maxAge, idle time.Duration) ([]SessionView, error) {
+	rows, err := s.db.Query(ctx, `
+SELECT s.id, s.device_type, s.created_at, s.refreshed_at, coalesce(s.user_agent, ''), false
+FROM shinkai_sessions s
+JOIN shinkai_accounts a ON a.id = s.account_id
+WHERE s.account_id = $1 AND s.created_at > clock_timestamp() - $4::interval
+  AND (s.expires_at > clock_timestamp() OR s.refreshed_at > clock_timestamp() - $5::interval)`+sessionAliveSQL+`
+ORDER BY s.created_at DESC, s.id`, id, web, mobile, maxAge, idle)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[SessionView])
 }
 
 func placeOpensSQL(perDay string) string {
@@ -670,6 +742,17 @@ UPDATE shinkai_accounts SET login_version = login_version + 1, updated_at = cloc
 }
 
 var purgeSQL = []string{`
+WITH q AS (
+    SELECT id FROM shinkai_sessions WHERE created_at < now() - $1::interval LIMIT 1000 FOR UPDATE SKIP LOCKED)
+DELETE FROM shinkai_sessions t USING q WHERE t.id = q.id`, `
+WITH q AS (
+    SELECT id FROM shinkai_sessions WHERE refreshed_at < now() - $1::interval AND expires_at <= now()
+    LIMIT 1000 FOR UPDATE SKIP LOCKED)
+DELETE FROM shinkai_sessions t USING q WHERE t.id = q.id`, `
+WITH q AS (
+    SELECT account_id, device_key_hash FROM shinkai_devices WHERE last_login_at < now() - interval '90 days'
+    LIMIT 1000 FOR UPDATE SKIP LOCKED)
+DELETE FROM shinkai_devices t USING q WHERE t.account_id = q.account_id AND t.device_key_hash = q.device_key_hash`, `
 WITH q AS (SELECT ticket_hash FROM shinkai_logins WHERE expires_at <= now() LIMIT 1000 FOR UPDATE SKIP LOCKED)
 DELETE FROM shinkai_logins t USING q WHERE t.ticket_hash = q.ticket_hash`, `
 WITH q AS (
@@ -690,9 +773,6 @@ WITH q AS (
     WHERE reset_at <= now() AND banned_until IS DISTINCT FROM 'infinity' AND (banned_until IS NULL OR banned_until <= now())
     LIMIT 1000 FOR UPDATE SKIP LOCKED)
 DELETE FROM shinkai_attempts t USING q WHERE t.kind = q.kind AND t.lookup_hash = q.lookup_hash`, `
-WITH q AS (
-    SELECT id FROM shinkai_sessions WHERE created_at < now() - interval '31 days' LIMIT 1000 FOR UPDATE SKIP LOCKED)
-DELETE FROM shinkai_sessions t USING q WHERE t.id = q.id`, `
 DELETE FROM shinkai_logins WHERE account_id IN (
     SELECT id FROM shinkai_accounts WHERE status = 'closing' AND status_until <= now())`, ` -- before the accounts: a step locks its login first
 WITH q AS (
@@ -700,13 +780,17 @@ WITH q AS (
 ), c AS (
     DELETE FROM shinkai_attempts t USING q, shinkai_identifiers i
     WHERE i.account_id = q.id AND i.verified_at IS NOT NULL AND t.lookup_hash = i.lookup_hash
-        AND (t.banned_until IS NULL OR t.banned_until <= now()))
+        AND (t.banned_until IS NULL OR t.banned_until <= now() OR t.banned_until = 'infinity'))
 DELETE FROM shinkai_accounts t USING q WHERE t.id = q.id`}
 
-func (s *pgxStore) Purge(ctx context.Context) (total int64, err error) {
-	for _, sql := range purgeSQL {
+func (s *pgxStore) Purge(ctx context.Context, maxAge, idle time.Duration) (total int64, err error) {
+	for i, sql := range purgeSQL {
+		var args []any
+		if i < 2 {
+			args = []any{[]time.Duration{maxAge, idle}[i]}
+		}
 		for {
-			tag, err := s.db.Exec(ctx, sql)
+			tag, err := s.db.Exec(ctx, sql, args...)
 			if err != nil {
 				return total, err
 			}

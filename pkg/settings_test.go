@@ -257,6 +257,9 @@ func TestRefused(t *testing.T) {
 		{"session.max_age", `"1h"`, ""},
 		{"session", `{"access_ttl":"2h","max_age":"1h"}`, "session.access_ttl"},
 		{"session.retry_window", `"-1s"`, "session.retry_window"},
+		{"session.idle_timeout", `"59m"`, "session.idle_timeout: can't be shorter than session.access_ttl"},
+		{"session.idle_timeout", `"721h"`, "session.idle_timeout"},
+		{"session.idle_timeout", `"1h"`, ""},
 		{"session.max_devices.web", `101`, "session.max_devices.web"},
 		{"session.max_devices.tv", `1`, "session.max_devices"},
 		{"session.device_clock_skew", `"1h"`, "session.device_clock_skew"},
@@ -433,6 +436,8 @@ func TestWarnings(t *testing.T) {
 		{"methods.mfa_authenticator", `{"kind":"totp","algorithms":["sha1"],"default":"sha1","digits":6,"period":"60s","skew_steps":{"back":2,"ahead":0},
 			"throttle":{"tries_per_delay":5,"delays":["10m"],"final":{"action":"wait","wait":"24h"},"reset_after":"168h"}}`, "methods.mfa_authenticator.skew_steps: a code works for 3m0s"},
 		{"show.response", `true`, "show.response: answers say why"},
+		{"methods.pin.throttle.lock_after", `0`, "methods.pin.throttle.lock_after: is 0 or above 100"},
+		{"methods.identifier_password.throttle.lock_after", `101`, "methods.identifier_password.throttle.lock_after: is 0 or above 100"},
 		{"cache.session_ttl", `"5s"`, "cache.session_ttl: a session ended on another server, by a command or with SQL works up to 5s longer here"},
 		{"delivery.email", `null`, "notices.send: notices can happen"},
 		{"delivery.email", `null`, "delivery.email: not set"},
@@ -442,6 +447,9 @@ func TestWarnings(t *testing.T) {
 		if w := all(ex(c.path, c.value)); !strings.Contains(w, "settings: "+c.want) {
 			t.Errorf("%s = %s: no warning %q in %s", c.path, c.value, c.want, w)
 		}
+	}
+	if w := all(ex("methods.email_otp.throttle.lock_after", `100`)); strings.Contains(w, "lock_after") {
+		t.Error("warns about a lock after 100 tries")
 	}
 	if w := all(ex("login.options", `[{"steps":["email_otp"],"mfa":"required"}]`)); strings.Contains(w, "only step") {
 		t.Error("warns although MFA is required")

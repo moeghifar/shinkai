@@ -44,6 +44,13 @@ func (s *Shinkai) Mount(api *xttp.API) {
 		Ticket string `json:"ticket"`
 		Method string `json:"method" doc:"pin or mfa_authenticator"`
 	}
+	type RefreshRequest struct {
+		RefreshNonce string `json:"refresh_nonce,omitempty" doc:"web only: the refresh_nonce of the last login or refresh. The refresh token itself is in the cookie."`
+		RefreshToken string `json:"refresh_token,omitempty" doc:"mobile only"`
+	}
+	type Web struct {
+		Origin string `header:"Origin" doc:"Needed with cookies: the own host or one of trusted_origins."`
+	}
 	responses := func(ok map[int]any, errs ...int) map[int]any {
 		for _, code := range errs {
 			ok[code] = xttp.ErrorDocument{}
@@ -76,6 +83,22 @@ func (s *Shinkai) Mount(api *xttp.API) {
 		xttp.Route{Method: fiber.MethodGet, Path: "/session", OperationID: "getSession", Tags: session,
 			Summary: "Who is signed in", Description: "With the cookie __Host-shinkai or Authorization: Bearer, not both.",
 			Responses: responses(map[int]any{200: SessionInfo{}}, 401, 500), Handler: s.SessionHandler()},
+		xttp.Route{Method: fiber.MethodPost, Path: "/session/refresh", OperationID: "refreshSession", Tags: session,
+			Summary:     "New tokens without a new login",
+			Description: "Signed by the device key of the session as the call shinkai/v1/session/refresh. A wrong signature ends the session.",
+			Headers:     Signed{}, Body: RefreshRequest{},
+			Responses: responses(map[int]any{200: xttp.Response{Description: "New tokens. For web they are only in cookies", Body: SignedIn{}}},
+				400, 401, 403, 409, 429, 500), Handler: s.RefreshHandler()},
+		xttp.Route{Method: fiber.MethodPost, Path: "/logout", OperationID: "logout", Tags: session,
+			Summary:     "End the session of this device",
+			Description: "With the cookies, or Authorization: Bearer with the access or the refresh token. No body.", Headers: Web{},
+			Responses: responses(map[int]any{204: xttp.Response{Description: "Signed out, or there was no session. For web both cookies are removed"}},
+				403, 429, 500), Handler: s.LogoutHandler()},
+		xttp.Route{Method: fiber.MethodPost, Path: "/logout/all", OperationID: "logoutAll", Tags: session,
+			Summary:     "End every session of this person",
+			Description: "With the cookie __Host-shinkai or Authorization: Bearer with the access token. No body.", Headers: Web{},
+			Responses: responses(map[int]any{204: xttp.Response{Description: "Every session of the account is ended"}},
+				401, 403, 429, 500), Handler: s.LogoutAllHandler()},
 	)
 }
 
@@ -169,6 +192,84 @@ func (s *Shinkai) sessionHandler(check sessionCheck) fiber.Handler {
 	})
 }
 
+// RefreshHandler answers POST /session/refresh: new tokens for the session of this device.
+func (s *Shinkai) RefreshHandler() fiber.Handler {
+	g := s.guard()
+	return g.handle("refresh", CodeSessionFailed, func(c fiber.Ctx) error {
+		call, err := g.read(c, "refresh", maxBody, CodeSessionBadInput)
+		if err != nil {
+			return err
+		}
+		cookie := ""
+		if l := cookies(c, cookieRefresh); call.Web && len(l) == 1 {
+			cookie = l[0]
+		}
+		res, err := s.Session.Refresh(c.Context(), call, cookie)
+		if err != nil {
+			return err
+		}
+		return writeLogin(c, &LoginResult{SignedIn: res}, call.Web)
+	})
+}
+
+// LogoutHandler answers POST /logout: it ends the session that the cookies or the bearer token name.
+func (s *Shinkai) LogoutHandler() fiber.Handler {
+	g := s.guard()
+	return g.handle("logout", CodeSessionFailed, func(c fiber.Ctx) error {
+		web, ok := g.origin(c)
+		tokens := append(cookies(c, cookieAccess), cookies(c, cookieRefresh)...)
+		if !ok || len(tokens) > 0 && !web {
+			return g.refuse(c, "logout", fail(CodeOriginForbidden, nil), "origin")
+		}
+		ip, err := g.limited(c, "logout")
+		if err != nil {
+			return err
+		}
+		if t, n := bearer(c); n == 1 {
+			tokens = append(tokens, t)
+		}
+		ended := false
+		for _, t := range tokens[:min(len(tokens), 4)] {
+			ok, err := s.Session.end(c.Context(), t, ip.String())
+			if err != nil {
+				return err
+			}
+			ended = ended || ok
+		}
+		if len(tokens) > 0 && !ended {
+			s.unknownToken(c.Context(), "logout", ip)
+		}
+		if web {
+			clearCookies(c)
+		}
+		return c.Status(fiber.StatusNoContent).Send(nil)
+	})
+}
+
+// LogoutAllHandler answers POST /logout/all: it ends every session of the person who is signed in.
+func (s *Shinkai) LogoutAllHandler() fiber.Handler {
+	g := s.guard()
+	return g.handle("logout", CodeSessionFailed, func(c fiber.Ctx) error {
+		ip, err := g.limited(c, "logout")
+		if err != nil {
+			return err
+		}
+		info, err := g.session(c, s.Session.Check, true)
+		if err != nil {
+			return err
+		}
+		if err := s.Session.endAll(c.Context(), info.AccountID, ip.String()); IsCode(err, CodeAccountMissing) {
+			return fail(CodeSessionInvalid, nil)
+		} else if err != nil {
+			return err
+		}
+		if web, _ := g.origin(c); web {
+			clearCookies(c)
+		}
+		return c.Status(fiber.StatusNoContent).Send(nil)
+	})
+}
+
 // SessionOption changes what RequireSession asks for.
 type SessionOption func(*sessionOptions)
 type sessionOptions struct{ aal int }
@@ -231,6 +332,9 @@ func (g *httpGuard) session(c fiber.Ctx, check sessionCheck, protect bool) (*Ses
 	}
 	info, err := check(c.Context(), token)
 	if err != nil {
+		if IsCode(err, CodeSessionInvalid) {
+			g.s.unknownToken(c.Context(), "session", g.addr(c))
+		}
 		return nil, err
 	}
 	if info == nil {

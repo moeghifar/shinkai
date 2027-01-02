@@ -31,11 +31,12 @@ func TestE2E(t *testing.T) {
 			{"7 accounts and command line", testAccounts},
 			{"8 service", testService},
 			{"9 examples", testExamples},
+			{"10 refresh and logout", testRefresh},
 		} {
 			t.Run(g.name, func(t *testing.T) { t.Parallel(); g.f(t) })
 		}
 	})
-	t.Run("10 whole run", testWholeRun) // needs a quiet machine, and everything that was seen before
+	t.Run("11 whole run", testWholeRun) // needs a quiet machine, and everything that was seen before
 }
 
 func testWholeRun(t *testing.T) {
@@ -143,12 +144,22 @@ var acceptance = []accept{
 	{"pin-and-mfa 7", "Two logins that add a method at once: one wins", "", ""},
 	{"pin-and-mfa 8", "Setup is never offered to someone who has a method", "TestNoShortcut", ""},
 	{"pin-and-mfa 9", "The grace period ends for everybody on the fixed date", "TestGrace", "Old accounts are made with SQL: created_at"},
-	{"session 1", "Unknown, expired, replaced and signed-out tokens give the same answer", "TestHTTPSession", "Logout isn't built: ended by Account.ResetMFA"},
-	{"session 2", "No session survives a new password or status, also during a login", "TestStoreSessions", "The change is made with SQL"},
+	{"session 1", "Unknown, expired, replaced and signed-out tokens give the same answer", "TestHTTPSession", ""},
+	{"session 2", "No session survives a new password or status, also during a login or a refresh, and also after the status is active again", "TestStoreSessions, TestStoreStatusEndsSessions", "The change is made with SQL"},
 	{"session 3", "Parallel logins never use more places than allowed", "TestStorePlaces", ""},
 	{"session 4", "A database error never lets anyone in", "TestHTTPSession", ""},
 	{"session 5", "WithAAL(2) refuses AAL1 and an old AAL2", "TestHTTPSession", "The example has no MFA, so AAL2 on a page is only tested in pkg; the lowered AAL is seen in GET /session"},
-	{"session 6", "Refresh works once", "", "Not built"},
+	{"session 6", "Refresh works once, and again only within retry_window. 40 at once leave one working pair", "TestStoreRefresh, TestRefresh, TestRefreshRace", ""},
+	{"session 7", "A refresh token without the device key gives nothing and ends the session. The right key with an old nonce ends nothing", "TestRefresh, TestRefreshWeb", ""},
+	{"session 8", "No refresh after max_age, idle_timeout, a logout or an account change, also at the same moment", "TestRefreshEnds, TestStoreRefresh", "The times are moved with SQL"},
+	{"session 9", "A lost device key: the session is dead and the device counts as new", "TestLostDeviceKey", ""},
+	{"session 10", "All of this also with the session cache on", "TestSessionCacheEnds, test/security", ""},
+	{"logout 1", "After a logout both tokens are refused at once, on every server; with the session cache the access token on other servers after session_ttl", "TestSessionCacheEnds", ""},
+	{"logout 2", "Logging out twice, or without a session, gives 204", "TestHTTPLogout", ""},
+	{"logout 3", "The person's other devices stay signed in. After sign out everywhere none is", "TestLogoutAndList", ""},
+	{"logout 4", "A request from another website gives 403, and the session keeps working", "TestHTTPLogout", ""},
+	{"logout 5", "A database failure gives 500 and keeps the cookies", "TestHTTPLogout", ""},
+	{"logout 6", "A logout and 40 refreshes at the same moment: no session is left", "TestRefreshRace", ""},
 	{"messages 1", "2,000 requests at once: one row, one message, known and unknown alike", "TestStorePlaces", ""},
 	{"messages 2", "Refused 69 seconds after the last, accepted after 70", "TestMsgAskAndCheck, TestStorePlaces", "Here with resend_after 30 s, the smallest allowed"},
 	{"messages 3", "A code works once, only in its login, not after 5 wrong tries or ttl", "TestMsgAskAndCheck, TestStoreCodes", "ttl 1 minute"},

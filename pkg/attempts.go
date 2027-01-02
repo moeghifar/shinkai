@@ -40,9 +40,9 @@ func (s *Shinkai) counter(method string, lookup []byte, a *Account, dev []byte) 
 	c := counter{kind: method, hash: lookup, rule: ruleOf(method, s.set.throttle(method))}
 	switch {
 	case a != nil && a.KnownDevice:
-		c.kind, c.hash = "device:"+method, s.keys.hash("device", a.ID[:], dev)
+		c.kind, c.hash, c.rule.AccountID = "device:"+method, s.keys.hash("device", a.ID[:], dev), &a.ID
 	case method != MethodPassword && !settingIsCode(method):
-		c.hash = s.keys.hash("account", a.ID[:])
+		c.hash, c.rule.AccountID = s.keys.hash("account", a.ID[:]), &a.ID
 	}
 	return c
 }

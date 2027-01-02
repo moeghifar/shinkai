@@ -7,7 +7,7 @@ info:
 
     Programs decide with `code`. `title` is text for people. New codes and fields may appear later.
 
-    Paths are those of `sk.Mount(api.Group("/v1"))`. OIDC, passkey and device lock are not built yet, so they are not in this file. Refresh and logout are in it only as an outline: today these paths answer 404.
+    Paths are those of `sk.Mount(api.Group("/v1"))`. OIDC, passkey and device lock are not built yet, so they are not in this file.
 
     Answers of the server around Shinkai are not in this file, such as 404 for an unknown path or a body above its own size limit. Their codes look like `HTTP-404`.
 servers:
@@ -230,7 +230,7 @@ paths:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
         "503":
-          description: '`LOGIN-BUSY`: no place for hashing the password got free in time. The try is not counted.'
+          description: '`LOGIN-BUSY`: no place for hashing the password got free in time. The try is not counted. Send the same call again after `Retry-After` seconds.'
           content:
             application/vnd.api+json:
               schema:
@@ -238,6 +238,11 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
+            Retry-After:
+              description: Seconds to wait, the same as `meta.retry_after`.
+              schema:
+                type: integer
+                minimum: 1
         "401":
           description: '`LOGIN-INVALID`: wrong password, unknown address, or the account may not log in. The answer doesn''t say which.'
           content:
@@ -460,7 +465,7 @@ paths:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
         "503":
-          description: '`LOGIN-BUSY`: no place for hashing a PIN got free in time. The try is not counted.'
+          description: '`LOGIN-BUSY`: no place for hashing a PIN got free in time. The try is not counted. Send the same call again after `Retry-After` seconds.'
           content:
             application/vnd.api+json:
               schema:
@@ -468,6 +473,11 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
+            Retry-After:
+              description: Seconds to wait, the same as `meta.retry_after`.
+              schema:
+                type: integer
+                minimum: 1
         "401":
           description: '`LOGIN-EXPIRED`, `PIN-LOCKED` or `MFA-LOCKED`: start again. `LOGIN-CODE-INVALID`, `PIN-INVALID`, `MFA-INVALID`: wrong, and the ticket stays. `PIN-INVALID` and `MFA-INVALID` have `meta.retry_after` when this wrong try started a wait.'
           content:
@@ -629,16 +639,31 @@ paths:
       operationId: refreshSession
       tags:
       - session
-      summary: 'Not built yet: new tokens (outline)'
-      description: 'Answers 404 today. `web` sends the refresh cookie and no body, `mobile` the refresh token in the body. The device signs `refresh_nonce`. Details are settled when it is built.'
+      summary: New tokens without a new login
+      description: 'The device key of the session signs the call `shinkai/v1/session/refresh` and the body. `web` sends the refresh cookie and `refresh_nonce` in the body, `mobile` sends `refresh_token` in the body. A wrong signature ends the session. The old refresh token works once, and again for `retry_window` if the answer was lost.'
       security:
       - refresh_cookie: []
       - {}
       parameters:
       - $ref: '#/components/parameters/Origin'
+      - $ref: '#/components/parameters/DeviceSignature'
+      requestBody:
+        required: true
+        description: At most 8 KiB, only these fields, each once.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+            examples:
+              web:
+                value:
+                  refresh_nonce: ttttttttttttttttttttttttttttttttttttttttttt
+              mobile:
+                value:
+                  refresh_token: ttttttttttttttttttttttttttttttttttttttttttt
       responses:
         "200":
-          description: New tokens
+          description: New tokens. The old access token and the old refresh token stop working
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -650,8 +675,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SignedIn'
+              examples:
+                web:
+                  value:
+                    session_id: "01a2bd04-0d9a-7e51-9bf4-1aa32cf62ba7"
+                    account_id: "01a2bd04-0d1c-7818-a1ac-6e7b4b920fbe"
+                    device_type: web
+                    methods:
+                    - identifier_password
+                    - mfa_authenticator
+                    aal: 2
+                    expires_at: "2026-12-29T05:00:00Z"
+                    refresh_until: "2027-01-05T03:00:00Z"
+                    refresh_nonce: ttttttttttttttttttttttttttttttttttttttttttt
+        "400":
+          description: '`SESSION-VALIDATION`: wrong input, or a field of the other device type.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
         "401":
-          description: '`SESSION-INVALID`'
+          description: '`SESSION-INVALID`: no token, an unknown or ended one, a wrong device signature (the session is ended), or the session is over. The answer doesn''t say which. Log in again.'
           content:
             application/vnd.api+json:
               schema:
@@ -660,7 +707,7 @@ paths:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
         "403":
-          description: '`ORIGIN-FORBIDDEN`'
+          description: '`ORIGIN-FORBIDDEN`: request from another website, or the token of a `web` session in the body, or the other way round.'
           content:
             application/vnd.api+json:
               schema:
@@ -668,8 +715,31 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
+        "409":
+          description: '`SESSION-NONCE-OLD`, `web` only: the signature is right, but `refresh_nonce` is not the one of the cookie, as in a second tab or after a reload. Sign `meta.refresh_nonce` and call again. Nothing was changed.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "429":
+          description: '`SESSION-RATE-LIMITED`: too many refreshes and logouts from this IP address.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+                minimum: 1
         "500":
-          description: '`SESSION-FAILED`'
+          description: '`SESSION-FAILED`: try again with the same token.'
           content:
             application/vnd.api+json:
               schema:
@@ -682,17 +752,88 @@ paths:
       operationId: logout
       tags:
       - session
-      summary: 'Not built yet: end this session (outline)'
-      description: Answers 404 today. Planned to answer 204 when there is no session.
+      summary: End the session of this device
+      description: 'No body and no `Device-Signature`. `web` sends the cookies it has, `mobile` sends `Authorization: Bearer` with the access token or the refresh token. The session is deleted, so both tokens stop working. A token in the address is never read.'
       security:
       - cookie: []
+      - refresh_cookie: []
       - bearer: []
       - {}
       parameters:
       - $ref: '#/components/parameters/Origin'
       responses:
         "204":
-          description: Signed out. Cookies are removed.
+          description: Signed out, or there was no session, or it was gone already. Safe to repeat.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Set-Cookie:
+              description: '`web` only: both cookies are removed, with `Max-Age=0` and the same attributes as at the login.'
+              schema:
+                type: string
+        "403":
+          description: '`ORIGIN-FORBIDDEN`: request from another website, or cookies without an allowed `Origin`. Nothing is ended.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        "429":
+          description: '`SESSION-RATE-LIMITED`: too many refreshes and logouts from this IP address.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+                minimum: 1
+        "500":
+          description: '`SESSION-FAILED`: the session may still work, and the cookies are kept. Try again.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+  /logout/all:
+    post:
+      operationId: logoutAll
+      tags:
+      - session
+      summary: End every session of this person
+      description: 'No body and no `Device-Signature`. Needs a session that works: the cookie `__Host-shinkai` or `Authorization: Bearer` with the access token. Every session and running login of the person ends, on all devices, and the known devices are forgotten.'
+      security:
+      - cookie: []
+      - bearer: []
+      parameters:
+      - $ref: '#/components/parameters/Origin'
+      responses:
+        "204":
+          description: Every session of the account is ended.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Set-Cookie:
+              description: '`web` only: both cookies are removed.'
+              schema:
+                type: string
+        "401":
+          description: '`SESSION-INVALID`: no session that works. Nothing was ended.'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
         "403":
           description: '`ORIGIN-FORBIDDEN`'
           content:
@@ -702,8 +843,22 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
+        "429":
+          description: '`SESSION-RATE-LIMITED`'
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: '#/components/schemas/ErrorDocument'
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+                minimum: 1
         "500":
-          description: '`SESSION-FAILED`: the session may still work. Try again.'
+          description: '`SESSION-FAILED`: the sessions may still work, and the cookies are kept. Try again.'
           content:
             application/vnd.api+json:
               schema:
@@ -736,7 +891,7 @@ components:
       name: Device-Signature
       in: header
       required: true
-      description: 'ECDSA P-256 with SHA-256 over 2 lines. Line 1: the name of the call, `shinkai/v1/login` for the first step, then `shinkai/v1/login/step` and so on. Line 2: the SHA-256 of the body exactly as sent, as base64url.'
+      description: 'ECDSA P-256 with SHA-256 over 2 lines. Line 1: the name of the call, `shinkai/v1/login` for the first step, then `shinkai/v1/login/step` and so on, and `shinkai/v1/session/refresh` for a refresh. Line 2: the SHA-256 of the body exactly as sent, as base64url.'
       schema:
         $ref: '#/components/schemas/Signature'
   headers:
@@ -976,6 +1131,24 @@ components:
           enum:
           - pin
           - mfa_authenticator
+    RefreshRequest:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        properties:
+          refresh_nonce:
+            type: string
+            maxLength: 64
+            description: The `refresh_nonce` of the last login or refresh. The refresh token itself is in the cookie. Empty or left out if the page doesn't know it, then the answer is 409 with the right one.
+        title: web
+      - type: object
+        additionalProperties: false
+        required:
+        - refresh_token
+        properties:
+          refresh_token:
+            $ref: '#/components/schemas/Token'
+        title: mobile
     Missing:
       type: object
       additionalProperties: false
@@ -989,7 +1162,7 @@ components:
         expires_in:
           type: integer
           minimum: 1
-          description: '`ticket_ttl`. A login that takes long can end earlier, because it lasts 1 hour in total.'
+          description: 'Seconds that the ticket still works: `ticket_ttl`, or less when the login is near its end of 1 hour in total.'
         next:
           type: object
           additionalProperties: false
@@ -1079,6 +1252,7 @@ components:
           type: string
           format: date-time
           pattern: Z$
+          description: The last moment a refresh can work.
     SignedIn:
       type: object
       additionalProperties: false
@@ -1121,6 +1295,7 @@ components:
           pattern: Z$
         refresh_nonce:
           $ref: '#/components/schemas/Token'
+          description: '`web` signs it at the next refresh.'
         access_token:
           $ref: '#/components/schemas/Token'
           description: '`mobile` only'
@@ -1170,6 +1345,9 @@ components:
       - MFA-REQUIRED
       - SESSION-INVALID
       - SESSION-FAILED
+      - SESSION-VALIDATION
+      - SESSION-NONCE-OLD
+      - SESSION-RATE-LIMITED
     ErrorDocument:
       type: object
       additionalProperties: false
@@ -1221,3 +1399,6 @@ components:
                     type: string
                     format: date-time
                     pattern: Z$
+                  refresh_nonce:
+                    $ref: '#/components/schemas/Token'
+                    description: 'With `SESSION-NONCE-OLD`: the nonce to sign.'

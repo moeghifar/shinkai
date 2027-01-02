@@ -172,6 +172,7 @@ It shows every block. The values are examples, not all of them defaults: those a
   "session": {
     "access_ttl": "1h",
     "max_age": "168h",
+    "idle_timeout": "168h",
     "retry_window": "60s",
     "max_devices": { "web": 1, "mobile": 1 },
     "device_clock_skew": "5m",
@@ -279,10 +280,11 @@ It shows every block. The values are examples, not all of them defaults: those a
 | `mfa.confirm` | `auto` | `auto`, `login` | `auto`: a code by message before a PIN or MFA method is added |
 | `mfa.migration.since` | off without the block | a date | accounts made before it get a grace period |
 | `mfa.migration.grace_days`, `grace_logins` | `14`, `5` | 1 to 90, 1 to 100 | whichever ends first |
-| `session.access_ttl` | `1h` | 1 minute to 24 hours | access token. Not longer than `max_age` |
-| `session.max_age` | `168h` | 1 to 720 hours | whole session |
-| `session.retry_window` | `60s` | 0 to 5 minutes | does nothing until refresh is built |
-| `session.max_devices` | 1 `web`, 1 `mobile` | 1 to 100 each | |
+| `session.access_ttl` | `1h` | 1 minute to 24 hours | access token. Not longer than `max_age`. A [refresh](../modules/session/README.md#refresh) gives a new one |
+| `session.max_age` | `168h` | 1 to 720 hours | whole session, counted from the login. No refresh works after it |
+| `session.idle_timeout` | `168h` | 1 minute to 720 hours, not shorter than `access_ttl` | no refresh after this long without one. As long as `max_age` or longer, it changes nothing: lower it to end sessions that are not used, and raise it together with `max_age` |
+| `session.retry_window` | `60s` | 0 to 5 minutes | how long the refresh token before the current one still works, for a refresh whose answer was lost. `0s`: never |
+| `session.max_devices` | 1 `web`, 1 `mobile` | 1 to 100 each | sessions of one person per device type. One login too many replaces the session of that type that was refreshed longest ago, see [Devices](../modules/session/README.md#devices) |
 | `session.device_clock_skew` | `5m` | 30 s to 15 minutes | how far `device.signed_at` may be away from the server |
 | `session.aal2_max_age` | `24h` | 1 minute to 168 hours | how long MFA counts |
 | `cache.session_ttl` | `0s` | 0 to 60 s | above 0, a session ended on another server works up to this long |
@@ -299,7 +301,7 @@ It shows every block. The values are examples, not all of them defaults: those a
 | `identifier_password.hash.iterations` | `600000` | 600,000 to 5,000,000; from 220,000 with `pbkdf2-sha384` | PBKDF2 only |
 | `identifier_password.hash.ln`, `p` | `17`, `1` | 17 to 18, 1 to 4 | scrypt only: its cost N = 2^`ln`, and its value `p` |
 | `identifier_password.max_parallel` | `0` | 0 to 256 | passwords and PINs hashed at once; 0 = three quarters of the processors, at least 1. The rest stays free for session checks, which would otherwise wait for seconds while many people log in. scrypt can get fewer places, so that they fit into half of the memory limit |
-| `identifier_password.max_wait` | `2s` | 100 ms to 10 s | longest wait for a place, then `LOGIN-BUSY` |
+| `identifier_password.max_wait` | `2s` | 100 ms to 10 s | longest wait for a place, then `LOGIN-BUSY`. Its `Retry-After` is this time in whole seconds, at least 1 |
 | `email_otp`, `phone_otp`: `digits` | `6` | 6 to 8 | |
 | `ttl` | `10m` by email, `5m` by phone | 1 to 15 minutes | how long a code works |
 | `tries_per_code` | `5` | 1 to 10 | |
@@ -334,7 +336,7 @@ Ranges: `tries_per_delay` 1 to 100 (PIN: only 1), 1 to 20 `delays` of 1 second t
 | `login_failures_per_ip` | `50/10m` |
 | `login_per_ip_and_identifier` | `3/1m` |
 | `codes_per_ip` | `10/1m` |
-| `refresh_per_ip` | `300/1m`. Does nothing until refresh is built |
+| `refresh_per_ip` | `300/1m`. Refreshes, logouts and sign out everywhere, together |
 
 **Messages**
 
@@ -407,6 +409,7 @@ This example: wrong try 10 waits 10 minutes, 20 waits 1 hour, 30, 40 and so on w
 - a PIN or MFA that may have to be added with `confirm: "auto"`, without `email_otp` or `phone_otp`
 - a code method that a login can need, without a sender for each of its channels
 - a `delivery.queue.lease` that isn't longer than every `send_timeout`
+- a `session.access_ttl` that is longer than `session.max_age`, or a `session.idle_timeout` that is shorter than `session.access_ttl`
 - waits that get shorter, or a `reset_after` that is shorter than the longest wait
 - `trusted_proxies` with a network larger than `/7`: two halves would trust everybody
 - sending tries that together take longer than the first `resend_after`: tries × `send_timeout` (which includes connecting) plus the pauses in `retry_after`
@@ -426,6 +429,7 @@ Allowed, but weaker:
 - one option requires MFA while another one doesn't
 - MFA without passkey or device lock: a fake login page can pass on the codes. Until those are built, every config that uses MFA gets this warning
 - a password of fewer than 15 characters where it is the only step
+- `lock_after` at 0 or above 100, for each method: NIST asks for a lock after at most 100 wrong tries in a row
 - a code by message that works longer than 10 minutes, an authenticator code that works longer than 2 minutes, or `aal2_max_age` above 24 hours
 - `show.response` is on
 - a code method without its block in `delivery`: then your app must pass its own sender

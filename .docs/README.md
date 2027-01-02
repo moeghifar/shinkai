@@ -1,6 +1,6 @@
 # Shinkai: design
 
-**Status: the login is built and tested.** Not built yet: refresh, logout, OIDC, passkey, device lock, Bun and most account functions. Pages describe them as planned.
+**Status: the login, refresh and logout are built and tested.** Not built yet: OIDC, passkey, device lock, Bun and most account functions. Pages describe them as planned.
 
 Shinkai is a slim authentication service written in Go. You can import it into your own project or run it as a standalone service. Our motto: **Simplicity, Security, Speed.**
 
@@ -24,9 +24,9 @@ Login ways are combined in one config file: password, code by email or phone, OI
 | **[Login](modules/login/README.md)** | Options, the calls, every step, creating the session | built |
 | [PIN and MFA](modules/login/pin-and-mfa.md) | PIN in the login, MFA methods, adding a missing one | built |
 | [Codes and notices](modules/messages/README.md) | Codes by email, SMS and WhatsApp; security notices; how flooding is stopped | built |
-| [Session](modules/session/README.md) | Checking who is signed in, refresh, cleaning up | check: built. Refresh: outline |
+| [Session](modules/session/README.md) | Checking who is signed in, refresh, a lost device key, the list of devices | built |
 | [Account](modules/account/README.md) | Go functions for accounts | partly built |
-| [Logout](modules/logout/README.md) | Ending a session | outline |
+| [Logout](modules/logout/README.md) | Ending a session, and all sessions of a person | built |
 | [OIDC](modules/login/oidc.md) | Login with a provider, joining accounts, merging data | designed, not built |
 
 **Security**
@@ -48,7 +48,7 @@ Login ways are combined in one config file: password, code by email or phone, OI
 | Document | What it answers | Status |
 |---|---|---|
 | **[Implementation](implementation.md)** | How do I get from nothing to a protected page? | matches the code |
-| [Using the API](usage.md) | Which call comes next after the login? With examples | matches the code |
+| [Using the API](usage.md) | Which call comes next, in the login and after it? With examples | matches the code |
 | [Recorded login flows](flows.md) | Every scenario call by call, as it really ran, with real mails and authenticator codes | recorded |
 
 **State**
@@ -76,4 +76,4 @@ Files for tools:
 
 ## What is proven, and what is not
 
-The login is tested over HTTP on PostgreSQL 18: every flow, attacks and speed. The tests are in the repository. **Not tested:** real mail, SMS and WhatsApp providers, and nobody outside has tested it. The full list is in the [security review](review.md#tests).
+The login, refresh and logout are tested over HTTP on PostgreSQL 18: every flow, attacks and speed. The tests are in the repository. **Not tested:** real mail, SMS and WhatsApp providers, and nobody outside has tested it. The full list is in the [security review](review.md#tests).

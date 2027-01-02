@@ -117,8 +117,12 @@ func cookies(a answer) map[string]string {
 	return m
 }
 
+// The session check, without and with the session cache.
 func TestCookiesAndTokens(t *testing.T) {
-	s := newService(t, object{"session": object{"max_devices": object{"web": 100, "mobile": 100}}})
+	both(t, cookiesAndTokens, object{"session": object{"max_devices": object{"web": 100, "mobile": 100}}})
+}
+
+func cookiesAndTokens(t *testing.T, s *svc) {
 	s.person("ana@example.com")
 	w := s.client()
 	w.typ = "web"

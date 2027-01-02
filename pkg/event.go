@@ -22,6 +22,7 @@ type Event struct {
 	IP        string
 	Err       error
 	after     []Event
+	quiet     bool
 }
 
 func (s *Shinkai) emit(ctx context.Context, e Event) {

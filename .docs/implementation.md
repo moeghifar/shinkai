@@ -50,8 +50,8 @@ Then the routes. Take what fits your server:
 | You use | Do this | Complete program |
 |---|---|---|
 | xttp | `sk.Mount(api.Group("/v1"))` | [examples/xttp](../examples/xttp/main.go) |
-| Fiber | `LoginHandler`, `StepHandler`, `ChallengeHandler`, `SetupHandler`, `OptionsHandler`, `SessionHandler`, on your own paths | [examples/fiber](../examples/fiber/main.go) |
-| no HTTP, or another framework | `sk.Login.Start`, `Step`, `Challenge`, `Setup` and `sk.Session.Check` | [examples/direct](../examples/direct/main.go) |
+| Fiber | `LoginHandler`, `StepHandler`, `ChallengeHandler`, `SetupHandler`, `OptionsHandler`, `SessionHandler`, `RefreshHandler`, `LogoutHandler`, `LogoutAllHandler`, on your own paths | [examples/fiber](../examples/fiber/main.go) |
+| no HTTP, or another framework | `sk.Login.Start`, `Step`, `Challenge`, `Setup` and `sk.Session.Check`, `Refresh`, `End`, `EndAll`, `List` | [examples/direct](../examples/direct/main.go) |
 
 A protected page:
 
@@ -107,6 +107,7 @@ The client signs every login call with a key that it makes itself. The server sa
 2. `next.action` is `verify`: ask for one of `next.methods`, send it to `/v1/login/step`. For a code by message, ask `/v1/login/challenge` first if `sent` is not true.
 3. `next.action` is `setup`: the person has to add a method. A new PIN goes straight to `/v1/login/step`. For an authenticator, call `/v1/login/setup` first, show the QR code, then send the code to `/v1/login/step`.
 4. Repeat with the new ticket until 200.
+5. Signed in: before the access token ends, after 1 hour, call `/v1/session/refresh`, signed by the same key, and keep the new tokens. To sign out, call `/v1/logout`. See [Session](modules/session/README.md#refresh) and [Logout](modules/logout/README.md).
 
 | You build | Use |
 |---|---|

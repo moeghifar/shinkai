@@ -55,13 +55,15 @@ Each one runs in one transaction and gives one event. The password is hashed bef
 | Change | Sessions | Running logins | Known devices |
 |---|---|---|---|
 | `ResetPIN`, `ResetMFA` | all end | all end | forgotten |
+| [`Session.EndAll`](../logout/README.md#sign-out-everywhere), `POST /v1/logout/all` | all end | all end | forgotten |
+| [`Session.End`](../logout/README.md), `POST /v1/logout` | this one ends | stay | stay |
+| a new `status` or `status_until`, set with SQL | all end, for good | all end | stay |
 | identifier verified, PIN or MFA method added | stay | the others end | stay |
 | planned: new password | all end | all end | forgotten |
-| planned: suspended | all end | all end | forgotten |
-| planned: other status change | all end | all end | stay |
+| planned: `Suspend` | all end | all end | forgotten |
 | planned: OIDC link changed | stay | the others end | stay |
 
-There is no function for the status yet. If you set `status` with your own SQL, sessions and running logins of the account are refused as long as it isn't `active`. They are not deleted, and the known devices stay.
+There is no function for the status yet. If you set `status` or `status_until` with your own SQL, a trigger in the database ends every session and every running login of the account in the same statement, for good: they don't work again when the account is `active` again. The sessions are deleted, and the known devices stay. See [Database](../../architecture/database.md#tables).
 
 ## Rules
 
