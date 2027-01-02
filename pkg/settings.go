@@ -196,6 +196,7 @@ type MigrationSettings struct {
 type SessionSettings struct {
 	AccessTTL       Duration       `json:"access_ttl"`
 	MaxAge          Duration       `json:"max_age"`
+	IdleTimeout     Duration       `json:"idle_timeout"` // no refresh after this long without one
 	RetryWindow     Duration       `json:"retry_window"`
 	MaxDevices      map[string]int `json:"max_devices"` // web, mobile
 	DeviceClockSkew Duration       `json:"device_clock_skew"`
@@ -366,7 +367,7 @@ func allDefaults() *Settings {
 			PIN:           &PINSettings{MinLength: 6, MaxLength: 6, Throttle: pin},
 		},
 		MFA: MFASettings{Mode: "optional", Confirm: "auto", Migration: &MigrationSettings{GraceDays: 14, GraceLogins: 5}},
-		Session: SessionSettings{AccessTTL: 1 * h, MaxAge: 168 * h, RetryWindow: 60 * s, MaxDevices: map[string]int{"web": 1, "mobile": 1},
+		Session: SessionSettings{AccessTTL: 1 * h, MaxAge: 168 * h, IdleTimeout: 168 * h, RetryWindow: 60 * s, MaxDevices: map[string]int{"web": 1, "mobile": 1},
 			DeviceClockSkew: 5 * m, AAL2MaxAge: 24 * h},
 		Cache: CacheSettings{SessionMax: 100_000},
 		RateLimit: RateLimitSettings{
@@ -488,6 +489,7 @@ func (s *Settings) numbers() []settingRange {
 		{"login.min_answer_time", s.Login.MinAnswerTime, sec / 10, 5 * sec},
 		{"session.access_ttl", s.Session.AccessTTL, min, day},
 		{"session.max_age", s.Session.MaxAge, hour, 30 * day},
+		{"session.idle_timeout", s.Session.IdleTimeout, min, 30 * day},
 		{"session.retry_window", s.Session.RetryWindow, 0 * sec, 5 * min},
 		{"session.max_devices.web", s.Session.MaxDevices["web"], 1, 100},
 		{"session.max_devices.mobile", s.Session.MaxDevices["mobile"], 1, 100},
@@ -675,6 +677,14 @@ func (s *Settings) check() (warnings []string, err error) {
 	}
 	if s.Session.AccessTTL > s.Session.MaxAge {
 		c.bad("session.access_ttl", "can't be longer than session.max_age")
+	}
+	if s.Session.IdleTimeout < s.Session.AccessTTL {
+		c.bad("session.idle_timeout", "can't be shorter than session.access_ttl")
+	}
+	for _, t := range s.throttles() {
+		if t.LockAfter == 0 || t.LockAfter > 100 {
+			warn(t.path+".throttle.lock_after", "is 0 or above 100: NIST asks for a lock after at most 100 wrong tries in a row")
+		}
 	}
 	if ttl := s.Cache.SessionTTL; ttl > 0 {
 		warn("cache.session_ttl", fmt.Sprintf("a session ended on another server, by a command or with SQL works up to %v longer here", ttl.D()))

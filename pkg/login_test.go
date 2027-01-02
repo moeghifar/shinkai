@@ -80,8 +80,8 @@ type rig struct {
 	on   func(shinkai.Event)
 }
 
-// newRig starts Shinkai on a fresh database.
-func newRig(t *testing.T, settings string) *rig {
+// newRig starts Shinkai on a fresh database. change can set what the test needs after the quick defaults.
+func newRig(t *testing.T, settings string, change ...func(*shinkai.Settings)) *rig {
 	t.Helper()
 	dsn := os.Getenv("SHINKAI_TEST_DSN")
 	if dsn == "" {
@@ -119,6 +119,9 @@ func newRig(t *testing.T, settings string) *rig {
 	set.Login.MinAnswerTime = shinkai.Duration(100 * time.Millisecond)
 	set.RateLimit = shinkai.RateLimitSettings{LoginPerIP: shinkai.Rate{Max: 100000, Per: time.Minute}, LoginFailuresPerIP: shinkai.Rate{Max: 100000, Per: time.Minute},
 		LoginPerIPAndIdentifier: shinkai.Rate{Max: 100000, Per: time.Minute}, RefreshPerIP: shinkai.Rate{Max: 1000, Per: time.Minute}, CodesPerIP: shinkai.Rate{Max: 100000, Per: time.Minute}}
+	for _, f := range change {
+		f(set)
+	}
 	r := &rig{t: t, db: db, mail: &box{}, ip: "192.0.2.10"}
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
@@ -506,8 +509,9 @@ func TestPasswordThrottle(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		// On a slow machine some find no free place in time: LOGIN-BUSY, nothing was checked. The block may then come
-		// before the 10th checked password (a busy try is taken back, but the block it helped to start stays), never after it.
+		// On a slow machine some find no free place in time: LOGIN-BUSY, nothing was checked. Such a try is taken
+		// back together with the block it helped to start, so the block comes with the 10th checked password: not
+		// before it and not after it.
 		checked, busy := got[shinkai.CodeInvalid], got[shinkai.CodeBusy]
 		if checked > 10 || busy == 0 && checked != 10 || checked+busy+got[shinkai.CodeRateLimited] != 40 {
 			t.Fatal(address, got)
@@ -518,9 +522,10 @@ func TestPasswordThrottle(t *testing.T) {
 				break
 			}
 			want(t, err, shinkai.CodeInvalid)
-			if checked++; checked > 10 {
-				t.Fatal(address, "more than 10 passwords checked", got)
-			}
+			checked++
+		}
+		if checked != 10 {
+			t.Fatal(address, checked, "passwords were checked before the block, want exactly 10", got)
 		}
 	}
 	_, err := r.start(newDevice(), "identifier_password", "budi@example.com", goodPassword)

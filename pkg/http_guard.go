@@ -2,6 +2,7 @@ package shinkai
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -222,40 +223,81 @@ func (g *httpGuard) body(c fiber.Ctx, limit int) ([]byte, error) {
 }
 
 func (g *httpGuard) readCall(c fiber.Ctx, action string, limit int) (SignedCall, error) {
+	return g.read(c, action, limit, CodeValidation)
+}
+
+func (g *httpGuard) read(c fiber.Ctx, action string, limit int, badInput string) (SignedCall, error) {
 	web, ok := g.origin(c)
 	if !ok {
 		return SignedCall{}, g.refuse(c, action, fail(CodeOriginForbidden, nil), "origin")
 	}
 	sig := headerLines(c, "Device-Signature")
 	if len(sig) > 1 {
-		return SignedCall{}, g.refuse(c, action, invalid("", errors.New("repeated Device-Signature")), "bad_request")
+		return SignedCall{}, g.refuse(c, action, fail(badInput, errors.New("repeated Device-Signature")), "bad_request")
 	}
 	b, err := g.body(c, limit)
 	if err != nil {
-		return SignedCall{}, g.refuse(c, action, invalid("", err), "bad_request")
+		return SignedCall{}, g.refuse(c, action, fail(badInput, err), "bad_request")
 	}
-	return SignedCall{IP: g.clientIP(c), Body: b, Signature: strings.Join(sig, ""), Web: web}, nil
+	return SignedCall{IP: g.clientIP(c), Body: b, Signature: strings.Join(sig, ""), Web: web,
+		UserAgent: strings.Join(headerLines(c, fiber.HeaderUserAgent), " ")}, nil
+}
+
+func cookies(c fiber.Ctx, name string) (out []string) {
+	for k, v := range c.Request().Header.Cookies() {
+		if string(k) == name {
+			out = append(out, string(v))
+		}
+	}
+	return out
+}
+
+func bearer(c fiber.Ctx) (token string, found int) {
+	auth := headerLines(c, fiber.HeaderAuthorization)
+	if len(auth) > 1 {
+		return "", 2
+	}
+	if len(auth) == 1 {
+		if scheme, t, _ := strings.Cut(strings.TrimSpace(auth[0]), " "); strings.EqualFold(scheme, "Bearer") {
+			return strings.TrimSpace(t), 1
+		}
+	}
+	return "", 0
 }
 
 func (g *httpGuard) readToken(c fiber.Ctx) (token string, fromCookie bool, err error) {
-	found := 0
-	for k, v := range c.Request().Header.Cookies() {
-		if string(k) == cookieAccess {
-			token, fromCookie = string(v), true
-			found++
-		}
-	}
-	auth := headerLines(c, fiber.HeaderAuthorization)
-	if len(auth) > 1 {
-		found = 2
-	} else if len(auth) == 1 {
-		if scheme, t, _ := strings.Cut(strings.TrimSpace(auth[0]), " "); strings.EqualFold(scheme, "Bearer") {
-			token, fromCookie = strings.TrimSpace(t), false
-			found++
-		}
-	}
-	if found > 1 {
+	l := cookies(c, cookieAccess)
+	t, found := bearer(c)
+	if len(l)+found > 1 {
 		return "", false, g.refuse(c, "session", fail(CodeSessionInvalid, nil), "more_than_one_token")
 	}
-	return token, fromCookie, nil
+	if len(l) == 1 {
+		return l[0], true, nil
+	}
+	return t, false, nil
+}
+
+func (g *httpGuard) addr(c fiber.Ctx) netip.Addr {
+	a, _ := netip.ParseAddr(g.clientIP(c))
+	return a
+}
+
+func (g *httpGuard) limited(c fiber.Ctx, action string) (netip.Addr, error) {
+	ip := g.addr(c)
+	if n := g.s.limit.refresh(ip); n > 0 {
+		return ip, g.refuse(c, action, wait(CodeSessionLimited, n), "ip_limit")
+	}
+	return ip, nil
+}
+
+func (s *Shinkai) unknownToken(ctx context.Context, action string, ip netip.Addr) {
+	if s.limit.unknown(ip) {
+		s.emit(ctx, Event{Action: action, Result: CodeSessionInvalid, Reason: "unknown_token", IP: ip.String()})
+	}
+}
+
+func clearCookies(c fiber.Ctx) {
+	for _, l := range [][2]string{{cookieAccess, "Lax"}, {cookieRefresh, "Strict"}} {
+		c.Response().Header.Add(fiber.HeaderSetCookie, fmt.Sprintf("%s=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=%s", l[0], l[1]))
+	}
 }

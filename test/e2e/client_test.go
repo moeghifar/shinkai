@@ -50,8 +50,9 @@ type errorDoc struct {
 		Status, Code, Title string
 		Source              struct{ Pointer string }
 		Meta                struct {
-			RetryAfter int    `json:"retry_after"`
-			ServerTime string `json:"server_time"`
+			RetryAfter   int    `json:"retry_after"`
+			ServerTime   string `json:"server_time"`
+			RefreshNonce string `json:"refresh_nonce"`
 		}
 	}
 }
@@ -79,6 +80,9 @@ type answer struct {
 	AAL          int
 	AccessToken  string   `json:"access_token"`
 	RefreshToken string   `json:"refresh_token"`
+	RefreshNonce string   `json:"refresh_nonce"`
+	RefreshUntil string   `json:"refresh_until"`
+	ExpiresAt    string   `json:"expires_at"`
 	Recovery     []string `json:"recovery_codes"`
 	MFASetup     *struct {
 		Until time.Time
@@ -264,6 +268,54 @@ func (a *app) session(token string) *answer {
 		h = map[string]string{"Cookie": "__Host-shinkai=" + token}
 	}
 	return a.send("GET", "/session", nil, h)
+}
+
+// refresh asks for new tokens with the ones of r: a browser by cookie and nonce, a phone in the body.
+func (a *app) refresh(r *answer) *answer { return a.refreshWith(r.RefreshToken, r.RefreshNonce) }
+
+func (a *app) refreshBody(token, nonce string) ([]byte, map[string]string) {
+	f, h := fields{"refresh_token": token}, map[string]string{}
+	if a.kind == "web" {
+		f, h = fields{"refresh_nonce": nonce}, map[string]string{"Cookie": "__Host-shinkai-refresh=" + token}
+	}
+	b, _ := json.Marshal(f)
+	h["Device-Signature"] = a.dev.SignCall("shinkai/v1/session/refresh", b)
+	return b, h
+}
+
+func (a *app) refreshWith(token, nonce string) *answer {
+	b, h := a.refreshBody(token, nonce)
+	w.contract.request("/session/refresh", b)
+	return a.send("POST", "/session/refresh", b, h)
+}
+
+// tokens names a session for a logout: a browser sends the cookies it has, a phone one token as bearer.
+func (a *app) tokens(access, refresh string) map[string]string {
+	h := map[string]string{"Content-Type": ""}
+	var l []string
+	if access != "" {
+		l = append(l, "__Host-shinkai="+access)
+	}
+	if refresh != "" {
+		l = append(l, "__Host-shinkai-refresh="+refresh)
+	}
+	switch {
+	case a.kind == "web":
+		h["Cookie"] = strings.Join(l, "; ")
+	case refresh != "":
+		h["Authorization"] = "Bearer " + refresh
+	case access != "":
+		h["Authorization"] = "Bearer " + access
+	}
+	return h
+}
+
+func (a *app) logout(access, refresh string) *answer {
+	return a.send("POST", "/logout", nil, a.tokens(access, refresh))
+}
+
+func (a *app) logoutAll(access string) *answer {
+	return a.send("POST", "/logout/all", nil, a.tokens(access, ""))
 }
 
 // ---- expectations

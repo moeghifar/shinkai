@@ -149,7 +149,7 @@ func (s *Shinkai) purge(ctx context.Context) {
 			s.log.ErrorContext(ctx, "shinkai: clean-up panicked")
 		}
 	}()
-	if _, err := s.store.Purge(ctx); err != nil && ctx.Err() == nil {
+	if _, err := s.store.Purge(ctx, s.set.Session.MaxAge.D(), s.set.Session.IdleTimeout.D()); err != nil && ctx.Err() == nil {
 		s.log.ErrorContext(ctx, "shinkai: clean-up failed", "error", err.Error())
 	}
 }

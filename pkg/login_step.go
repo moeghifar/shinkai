@@ -29,13 +29,13 @@ func (l *Login) Step(ctx context.Context, c SignedCall) (*LoginResult, error) {
 		}
 		p, err := l.prove(ctx, ev, t, act == actSetup)
 		if err != nil {
-			if len(t.row.Done) == 0 {
+			if len(t.row.Done) == 0 && IsCode(err, CodeCodeInvalid) {
 				l.s.limit.failed(t.ip)
 			}
 			return nil, err
 		}
 		p.action = act
-		return l.next(ctx, ev, t.row, t.dev, p.try, p)
+		return l.next(ctx, ev, t.row, t.dev, p.try, p, c.UserAgent)
 	})
 }
 
@@ -123,7 +123,7 @@ func (l *Login) pin(ctx context.Context, ev *Event, t *ticket) (*proof, error) {
 	ok, _, err := s.hash.verify(ctx, who{t.ip, t.acc.KnownDevice}, t.body.PIN, string(encoded))
 	if err != nil {
 		if IsCode(err, CodeBusy) {
-			return nil, errors.Join(err, s.store.TakeBack(ctx, c.kind, c.hash, try.Tries))
+			return nil, errors.Join(err, s.store.TakeBack(ctx, c.kind, c.hash, try.Tries, &c.rule))
 		}
 		return nil, err
 	}
@@ -332,7 +332,7 @@ func (l *Login) recovery(ctx context.Context, ev *Event, t *ticket) (*proof, err
 	}}, nil
 }
 
-func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, try *taken, p *proof) (*LoginResult, error) {
+func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, try *taken, p *proof, agent string) (*LoginResult, error) {
 	s, first := l.s, r.TicketHash == nil
 	var out *LoginResult
 	err := s.store.Tx(ctx, func(tx Store) error {
@@ -376,7 +376,7 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 			done = append(done, p.method)
 		}
 		if try != nil {
-			if err := tx.TakeBack(ctx, try.kind, try.hash, try.n); err != nil {
+			if err := tx.TakeBack(ctx, try.kind, try.hash, try.n, nil); err != nil {
 				return err
 			}
 		}
@@ -394,7 +394,7 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 					return fail(CodeExpired, nil)
 				}
 			}
-			in, err := s.newSession(ctx, ev, tx, a, row, dev, done)
+			in, err := s.newSession(ctx, ev, tx, a, row, dev, done, agent)
 			if err != nil {
 				return err
 			}
@@ -404,18 +404,20 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 		}
 		ticket, hash := newToken()
 		ttl := s.set.Login.TicketTTL.D()
+		left := seconds(ttl)
 		if first {
 			n := *row
 			n.TicketHash = hash
 			if err := tx.InsertLogin(ctx, n, ttl); err != nil {
 				return err
 			}
-		} else if ok, err := tx.AdvanceLogin(ctx, r.TicketHash, hash, p.method, a.ID, a.LoginVersion, ttl); err != nil {
+		} else if d, ok, err := tx.AdvanceLogin(ctx, r.TicketHash, hash, p.method, a.ID, a.LoginVersion, ttl); err != nil {
 			return err
 		} else if !ok {
 			return fail(CodeExpired, nil)
+		} else {
+			left = max(1, min(left, seconds(d)))
 		}
-		left := seconds(ttl)
 		if len(res.codes) > 0 {
 			return errors.New("recovery codes before the end of the login")
 		}
@@ -425,7 +427,7 @@ func (l *Login) next(ctx context.Context, ev *Event, r *LoginRow, dev []byte, tr
 	if err != nil {
 		ev.after = nil
 		if try != nil && IsCode(err, CodeStepUnavailable) {
-			err = errors.Join(err, s.store.TakeBack(ctx, try.kind, try.hash, try.n))
+			err = errors.Join(err, s.store.TakeBack(ctx, try.kind, try.hash, try.n, nil))
 		}
 		return nil, err
 	}

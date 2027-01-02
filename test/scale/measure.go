@@ -350,7 +350,7 @@ func (b *bench) measure(ctx context.Context, s *Step, callers []int64) error {
 	if _, err := timed("VACUUM ANALYZE after the real calls", func() error { _, err := b.pool.Exec(ctx, "VACUUM ANALYZE"); return err }); err != nil {
 		return err
 	}
-	r, err := b.run(ctx, "Purge that finds nothing", 1, 0, 1, func() (err error) { _, err = b.st.Purge(ctx); return err })
+	r, err := b.run(ctx, "Purge that finds nothing", 1, 0, 1, func() (err error) { _, err = b.st.Purge(ctx, 168*time.Hour, 168*time.Hour); return err })
 	if err != nil || r.Errors > 0 {
 		return fmt.Errorf("purge: %s %w", r.First, err)
 	}

@@ -298,6 +298,13 @@ func testSessions(t *testing.T) {
 		acc, err := d.accounts()
 		c.must(err)
 		c.must(acc.ResetMFA(c.Context(), r.id))
+		out := newApp(c, one, "mobile")
+		gone := c.want("login", out.password(d.create(c)), 200, "")
+		c.want("logout", out.logout(gone.AccessToken, ""), 204, "")
+		dead["signed out"], dead["refresh token of a signed-out session"] = gone.AccessToken, gone.RefreshToken
+		fresh := c.want("login", out.password(d.create(c)), 200, "")
+		c.want("refresh", out.refresh(fresh), 200, "")
+		dead["before the refresh"] = fresh.AccessToken
 		c.want("control: before the end", start.session(dead["expired"]), 200, "")
 		time.Sleep(61 * time.Second)
 		got := map[string]string{}
@@ -379,10 +386,16 @@ func testSessions(t *testing.T) {
 		r := c.want("login", a.password(p), 200, "")
 		d.arrange(c, `UPDATE shinkai_accounts SET status='suspended', status_until=now()+interval '2 seconds' WHERE id=$1`, p.id)
 		c.want("only the status changed", a.session(r.AccessToken), 401, "SESSION-INVALID")
+		c.want("refresh", a.refresh(r), 401, "SESSION-INVALID")
 		c.want("login", a.password(p), 401, "LOGIN-INVALID")
 		time.Sleep(2100 * time.Millisecond)
+		c.want("the old session after the suspension", a.session(r.AccessToken), 401, "SESSION-INVALID")
+		c.want("the old refresh token after the suspension", a.refresh(r), 401, "SESSION-INVALID")
+		if n := d.sessions(c, p); n != 0 {
+			c.Errorf("%d sessions are kept for later", n)
+		}
 		c.want("control: the suspension is over", a.password(p), 200, "")
-		c.proved("session 401, login 401; after status_until 200")
+		c.proved("session 401, refresh 401, login 401; after status_until the old tokens stay dead and a new login gives 200")
 	})
 }
 

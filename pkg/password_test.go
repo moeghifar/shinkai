@@ -148,8 +148,12 @@ func TestHashPlaces(t *testing.T) {
 		busy := func(why string, w who) {
 			t.Helper()
 			start := time.Now()
-			if _, err := h.acquire(t.Context(), w, 0); !IsCode(err, CodeBusy) || time.Since(start) != 2*time.Second {
+			_, err := h.acquire(t.Context(), w, 0)
+			if !IsCode(err, CodeBusy) || time.Since(start) != 2*time.Second {
 				t.Errorf("%s: %v after %v", why, err, time.Since(start))
+			}
+			if e := fail(CodeFailed, nil); !errors.As(err, &e) || e.Meta["retry_after"] != 2 { // says when to try again
+				t.Errorf("%s: LOGIN-BUSY without retry_after: %v", why, e.Meta)
 			}
 		}
 		one := netip.MustParseAddr("2001:db8::1")

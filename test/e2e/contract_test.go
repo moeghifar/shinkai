@@ -128,6 +128,9 @@ func (k *contract) answer(method, path string, web bool, status int, h http.Head
 		if len(body) > 0 {
 			k.bad(at, "has a body, the contract has none")
 		}
+		if gone := slices.Equal(h.Values("Set-Cookie"), clearedCookies); strings.HasPrefix(path, "/logout") && web != gone || !gone && len(h.Values("Set-Cookie")) > 0 {
+			k.bad(at, "a logout removes both cookies for web, and nothing else sets one: %q", h.Values("Set-Cookie"))
+		}
 		return
 	}
 	kind := h.Get("Content-Type")
@@ -180,6 +183,9 @@ func (k *contract) answer(method, path string, web bool, status int, h http.Head
 }
 
 var cookieRE = regexp.MustCompile(`^(__Host-shinkai|__Host-shinkai-refresh)=[A-Za-z0-9_-]{43}; Max-Age=[1-9][0-9]*; Path=/; HttpOnly; Secure; SameSite=(Lax|Strict)$`)
+
+var clearedCookies = []string{"__Host-shinkai=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax",
+	"__Host-shinkai-refresh=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict"}
 
 func goodCookies(l []string) bool {
 	if len(l) != 2 {

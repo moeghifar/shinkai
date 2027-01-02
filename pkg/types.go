@@ -59,7 +59,8 @@ type SignedCall struct {
 	IP        string // of the client; required
 	Body      []byte
 	Signature string
-	Web       bool // the client is a browser: the Origin was checked. Direct callers set it to the device type they serve
+	Web       bool   // the client is a browser: the Origin was checked. Direct callers set it to the device type they serve
+	UserAgent string // optional, the name of the browser or app: kept with the session for the list of devices
 }
 
 // LoginResult holds exactly one of the two. Only SignedIn means signed in.
@@ -133,4 +134,14 @@ type SessionInfo struct {
 	AAL          int       `json:"aal"`
 	ExpiresAt    time.Time `json:"expires_at"`
 	RefreshUntil time.Time `json:"refresh_until"`
+}
+
+// SessionView is one signed-in device in the list of a person.
+type SessionView struct {
+	SessionID   uuid.UUID `json:"session_id"`
+	DeviceType  string    `json:"device_type"`
+	CreatedAt   time.Time `json:"created_at"`   // the login
+	RefreshedAt time.Time `json:"refreshed_at"` // the last refresh, or the login
+	UserAgent   string    `json:"user_agent"`
+	Current     bool      `json:"current"` // the session that asks
 }
