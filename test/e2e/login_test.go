@@ -219,7 +219,15 @@ func testLogin(t *testing.T) {
 		c.want("the right password during the limit", from().password(p), 429, "LOGIN-RATE-LIMITED")
 
 		ip = newApp(c, limits, "mobile").ip // 50 failures of one IP in 10 minutes block it
-		parallel(49, func(int) *answer { return from().passwordAs(stranger().email, stranger().password) })
+		failed := 0
+		for _, r := range parallel(49, func(int) *answer { return from().passwordAs(stranger().email, stranger().password) }) {
+			if r.status == 401 {
+				failed++
+			}
+		}
+		for ; failed < 49; failed++ { // a busy server answers 503, and that is no failure of the IP
+			bad("a failure after a busy answer", stranger(), 401, "LOGIN-INVALID")
+		}
 		right()
 		bad("the 50th failure", q, 401, "LOGIN-INVALID")
 		r := c.want("after 50 failures", from().password(p), 429, "LOGIN-RATE-LIMITED")
