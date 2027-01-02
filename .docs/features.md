@@ -159,7 +159,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 ## Feature Ways to use it
 - Go package: all routes with one call, or login without HTTP [v]
 - Fiber app with your own paths [v]
-- Own service: `serve`, `db up`, `key`, `health` [v]
+- Own service: `serve`, `db up`, `db status`, `key`, `health` [v]
 - Health checks: `GET /livez`, `GET /readyz` [v]
 - Docker image, and Docker Compose to try it [v]
 - Example client for the command line [v]
@@ -168,7 +168,8 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 
 ## Feature Database
 - PostgreSQL 18: make all tables, safe to run again [v]
-- Update the tables to a newer version [ ]
+- Update the tables to a newer version: numbered steps, all or nothing, same result as a new install [v]
+- The service refuses to start on tables that are older or newer than the program [v]
 - Hourly clean-up of old rows: under 5 ms with 100 million accounts [v]
 - New accounts don't wait for each other [v]
 - Several servers on one database [v]

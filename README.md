@@ -166,7 +166,8 @@ go run . serve
 | Command | Does |
 |---|---|
 | `serve` | answers the calls under `/v1`, sends messages, cleans up |
-| `db up` | installs or updates the tables |
+| `db up` | installs or updates the tables. Run it before you start a new version |
+| `db status` | shows the version of the tables and what `db up` would do |
 | `account create`, `verify`, `unlock` | small helpers to try things out. They read a new password from `SHINKAI_PASSWORD` or stdin |
 | `key` | prints a new master key |
 | `health` | asks the service on this machine if it is alive, for containers |

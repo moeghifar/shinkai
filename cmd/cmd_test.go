@@ -139,6 +139,7 @@ func TestCommands(t *testing.T) {
 		{"db", "subcommand"},
 		{"account", "subcommand"},
 		{"db up", "DB_DSN"},
+		{"db status", "DB_DSN"},
 		{"account create", "--data"},
 		{"account create --data [1]", "JSON object"},
 		{"account create --data null", "JSON object"},

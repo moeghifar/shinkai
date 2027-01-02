@@ -34,7 +34,7 @@ go get github.com/moeghifar/shinkai
 ```go
 import shinkai "github.com/moeghifar/shinkai/pkg"
 
-err := shinkai.Migrate(ctx, pool) // once per release, before the first start
+err := shinkai.Migrate(ctx, pool) // installs or updates the tables: once per release, before the first start
 
 settings, err := shinkai.ParseSettings(file) // leave it out for email and password
 sk, err := shinkai.New(ctx, shinkai.Config{
@@ -76,7 +76,7 @@ app.Get("/salary", sk.RequireSession(shinkai.WithAAL(2)), salary) // also needs 
 export DB_DSN='postgres://shinkai@db.example.com/shinkai?sslmode=verify-full'
 export SHINKAI_MASTER_KEY=...              # from your secret manager
 export SHINKAI_CONFIG=/etc/shinkai/shinkai.json
-shinkai db up                              # once per release, with the user that may create tables
+shinkai db up                              # installs or updates the tables: once per release, with the user that may create tables
 shinkai serve
 ```
 

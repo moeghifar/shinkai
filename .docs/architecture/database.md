@@ -1,6 +1,6 @@
 # Database
 
-PostgreSQL 18. The schema is in [shinkai_bootstrap.sql](../shinkai_bootstrap.sql), with a comment on every column that needs one. All names start with `shinkai_`, so the tables can live next to your own.
+PostgreSQL 18. The schema is in [shinkai_bootstrap.sql](../shinkai_bootstrap.sql), always at the newest version, with a comment on every column that needs one. All names start with `shinkai_`, so the tables can live next to your own.
 
 ## Tables
 
@@ -25,7 +25,7 @@ erDiagram
 | `shinkai_accounts` | one person: status, password, PIN | `id` |
 | `shinkai_identity` | all values of a person, each encrypted | `account_id` |
 | `shinkai_identifiers` | one login field of a person | `(field, lookup_hash)`, only when verified |
-| `shinkai_sessions` | one place for a signed-in device | `access_hash`, `refresh_hash` |
+| `shinkai_sessions` | one place for a signed-in device. `user_agent` and `last_ip_hash` are for the list of devices and stay empty until it is built | `access_hash`, `refresh_hash` |
 | `shinkai_attempts` | wrong tries of one address, account or device | `(kind, lookup_hash)` |
 | `shinkai_factors` | one MFA method of a person | `account_id`, `credential_lookup` |
 | `shinkai_recovery_codes` | one recovery code | `(account_id, code_hash)` |
@@ -53,14 +53,50 @@ erDiagram
 
 | You use | You do |
 |---|---|
-| pgx | `shinkai.Migrate(ctx, pool)`. Applies the file once, can be called again safely, also by several servers at once |
-| the standalone service | `shinkai db up`, with a database user that may create tables |
+| pgx | `shinkai.Migrate(ctx, pool)`. Installs the tables or updates older ones, can be called again safely, also by several servers at once |
+| the standalone service | `shinkai db up`, with a database user that may create tables. `shinkai db status` shows what it would do and changes nothing |
 | Bun | not built yet |
-| other tools | copy `shinkai_bootstrap.sql` into your migrations |
+| other tools | a new install: copy `shinkai_bootstrap.sql` into your migrations. An update: copy the files in `pkg/updates` that you don't have yet, in order, and after each one `INSERT INTO shinkai_migrations (version) VALUES (<its number>)` |
 
-- The file has no `BEGIN` or `COMMIT`, so it works inside your tool's own transaction. Run by hand a second time, it only gives errors and changes nothing.
-- Later changes will come as numbered files; today there is only version 1. The bootstrap file always has the full schema for new installs.
-- `Migrate` refuses a PostgreSQL older than 18, and a schema that is newer than the program.
+- The files have no `BEGIN` or `COMMIT`, so they work inside your tool's own transaction. The bootstrap file run by hand a second time only gives errors and changes nothing.
+- `Migrate` refuses a PostgreSQL older than 18, and tables that are newer than the program.
+
+## Updating the tables
+
+The tables have a version number. `shinkai_migrations` has one row for every version that was installed, and the highest one counts. Today the newest version is 2.
+
+| File | What it is |
+|---|---|
+| `pkg/shinkai_bootstrap.sql` | the full schema at the newest version, for a new install. [shinkai_bootstrap.sql](../shinkai_bootstrap.sql) here is a copy |
+| `pkg/updates/0002.sql`, `0003.sql`, ... | one file per version: what changes an install of the version before into this one |
+
+Both are inside the program. `Migrate` and `shinkai db up` look at the installed version and do the least that is needed:
+
+| Installed | What happens |
+|---|---|
+| no tables | the bootstrap file |
+| an older version | every update file after it, in order |
+| the version of the program | nothing |
+| a newer version | an error: update the program. Nothing is changed |
+
+- **All or nothing.** The whole update runs in one transaction. If any file fails, the database is exactly as before, at the old version, and the old program keeps working. Fix the cause and run it again.
+- **One at a time.** A lock in the database lets only one `Migrate` work. The others wait and then find nothing to do.
+- **The same result.** A test installs version 1 as it was released, updates it from every older version, and compares tables, columns, types, defaults, constraints, indexes, triggers and functions with a new install. They must be equal. The same test checks that the two copies of the bootstrap file are equal.
+
+| Version | Change | While it runs |
+|---|---|---|
+| 1 | the first schema | |
+| 2 | `shinkai_sessions` gets `user_agent` and `last_ip_hash`, both empty | `shinkai_sessions` is locked and read once: about 0.4 seconds for every million sessions |
+
+What to know when you run a service:
+
+1. **Update the tables before you start the new program.** `shinkai serve` and the `account` commands refuse to start when the tables are older or newer than the program, and the message names `shinkai db up`. A service that already runs is not stopped.
+2. **The old program can keep running during the update and after it,** as long as the release notes don't say otherwise. But it can't be started again: a program that is older than the tables refuses. So replace all servers soon after the update, and back up the database before it, because there is no way back to an older version.
+3. **Locks.** A changed table is locked until the update is done, and the calls that need it wait. The table above says how long. If the update can't get a table within 5 seconds, because a long query of somebody else holds it, it stops with an error and changes nothing. Run it again.
+4. **The user.** `db up` needs the user that may create tables. If your running user gets its rights table by table, give it the rights on a new table after the update. It must be able to read `shinkai_migrations`.
+5. With your own Go program: call `Migrate` at every start before `New`, or once per release from a separate step. `shinkai.SchemaVersions(ctx, pool)` returns the installed version and the one the program needs, to check at start without changing anything. `New` itself does not check the version.
+
+To add a version, in one change: edit `pkg/shinkai_bootstrap.sql` (new columns at the end of their table, and the new number in its `INSERT`), copy it to `.docs`, and add the next numbered file in `pkg/updates`. The test fails until the three agree.
 
 ## Rules for queries
 

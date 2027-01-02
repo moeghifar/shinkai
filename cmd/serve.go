@@ -26,7 +26,7 @@ func serveCommand(conf config.Config) climd.Command {
 	return climd.Command{
 		Name:  "serve",
 		Short: "Start the service",
-		Long:  "Answers the login calls under /v1, sends the messages and cleans up. Run `db up` first.",
+		Long:  "Answers the login calls under /v1, sends the messages and cleans up. Run `db up` first, also after an update of the program.",
 		Run: func(ctx context.Context, args []string, flags map[string]string) error {
 			ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 			defer stop()

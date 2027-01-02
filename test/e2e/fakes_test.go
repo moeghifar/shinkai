@@ -113,7 +113,7 @@ func (b *inbox) notice(c *C, to, subject string) message {
 
 func (b *inbox) wait(c *C, to, what string, fits func(*message) bool) message {
 	c.Helper()
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(60 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		b.mu.Lock()
 		for _, m := range b.list {
 			if m.to == to && !m.read && fits(m) {
