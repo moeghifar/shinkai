@@ -1,6 +1,6 @@
 # Hardened image for shinkai. Build: docker build --build-arg APP_VERSION=$(git describe --tags --always) -t shinkai .
 # Base images are pinned by digest; bump them deliberately.
-FROM cgr.dev/chainguard/go:latest@sha256:0cc478fe9b86b029d34d2511bd50a3c096a1b6dc78d818b7448bb9bb9c1788cb AS builder
+FROM cgr.dev/chainguard/go:latest@sha256:6f5816885d51695ea2bc2713a1bee2d411071267c8f9d5375900974a4124cda2 AS builder
 
 WORKDIR /workdir
 
