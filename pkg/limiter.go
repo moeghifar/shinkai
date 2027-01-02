@@ -9,13 +9,17 @@ import (
 )
 
 type limiter struct {
-	logins, codes, pairs, failures *rateCounter
+	logins, codes, pairs, failures, refreshes, unknowns *rateCounter
 }
 
 func newLimiter(s RateLimitSettings) *limiter {
 	return &limiter{newRateCounter(s.LoginPerIP), newRateCounter(s.CodesPerIP),
-		newRateCounter(s.LoginPerIPAndIdentifier), newRateCounter(s.LoginFailuresPerIP)}
+		newRateCounter(s.LoginPerIPAndIdentifier), newRateCounter(s.LoginFailuresPerIP),
+		newRateCounter(s.RefreshPerIP), newRateCounter(Rate{10, time.Minute})}
 }
+
+func (l *limiter) refresh(ip netip.Addr) int  { return l.refreshes.take(ip, nil) }
+func (l *limiter) unknown(ip netip.Addr) bool { return l.unknowns.take(ip, nil) == 0 }
 
 func (l *limiter) login(ip netip.Addr) int { return l.logins.take(ip, nil) }
 func (l *limiter) code(ip netip.Addr) int  { return l.codes.take(ip, nil) }
@@ -45,7 +49,7 @@ func (l *limiter) unpair(ip netip.Addr, identifier []byte, hit []int64) {
 func (l *limiter) blocked(ip netip.Addr) int { return l.failures.look(ip, nil) }
 func (l *limiter) failed(ip netip.Addr)      { l.failures.add(ip, nil, true) }
 
-const countersPerKind = 100_000 / 4
+const countersPerKind = 25_000
 
 type rateKey struct {
 	net netip.Prefix

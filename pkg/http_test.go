@@ -684,6 +684,214 @@ func TestHTTPSession(t *testing.T) {
 	}
 }
 
+type endStore struct {
+	*readStore
+	ended []string
+	fail  error
+}
+
+func (s *endStore) EndSession(_ context.Context, h []byte) (uuid.UUID, error) {
+	if s.fail != nil {
+		return uuid.Nil, s.fail
+	}
+	s.ended = append(s.ended, fmt.Sprintf("%x", h[:2]))
+	if len(s.ended) > 1 {
+		return uuid.Nil, ErrNoRow
+	}
+	return uuid.Max, nil
+}
+
+func TestHTTPLogout(t *testing.T) {
+	good, _ := newToken()
+	other, _ := newToken()
+	cookie, refresh, bearer := "Cookie: __Host-shinkai="+string(good), "Cookie: __Host-shinkai-refresh="+string(other), "Authorization: Bearer "+string(good)
+	cleared := []string{"__Host-shinkai=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax", "__Host-shinkai-refresh=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict"}
+	tests := []struct {
+		name, request string
+		headers       []string
+		status        int
+		code          string
+		asked         int // tokens that reached the database
+		clears        bool
+	}{
+		{"web", "POST /logout", []string{cookie, webOrigin}, 204, "", 1, true},
+		{"web, both cookies", "POST /logout", []string{cookie + "; __Host-shinkai-refresh=" + string(other), webOrigin}, 204, "", 2, true},
+		{"web, only the refresh cookie", "POST /logout", []string{refresh, webOrigin}, 204, "", 1, true},
+		{"web, no cookie", "POST /logout", []string{webOrigin}, 204, "", 0, true},
+		{"web, a token that can't be one", "POST /logout", []string{"Cookie: __Host-shinkai=x", webOrigin}, 204, "", 0, true},
+		{"mobile", "POST /logout", []string{bearer}, 204, "", 1, false},
+		{"mobile, nothing", "POST /logout", nil, 204, "", 0, false},
+		{"mobile, two Authorization lines", "POST /logout", []string{bearer, bearer}, 204, "", 0, false},
+		{"mobile, Basic", "POST /logout", []string{"Authorization: Basic " + string(good)}, 204, "", 0, false},
+		{"token in the address", "POST /logout?token=" + string(good) + "&access_token=" + string(good), nil, 204, "", 0, false},
+		{"token in a body", "POST /logout", []string{ctJSON, "X-Body: " + string(good)}, 204, "", 0, false},
+		{"cookie without origin", "POST /logout", []string{cookie}, 403, CodeOriginForbidden, 0, false},
+		{"refresh cookie without origin", "POST /logout", []string{refresh}, 403, CodeOriginForbidden, 0, false},
+		{"another website", "POST /logout", []string{cookie, "Origin: http://evil.test"}, 403, CodeOriginForbidden, 0, false},
+		{"another website, no cookie", "POST /logout", []string{"Origin: http://evil.test"}, 403, CodeOriginForbidden, 0, false},
+		{"a hidden page", "POST /logout", []string{cookie, "Sec-Fetch-Site: cross-site"}, 403, CodeOriginForbidden, 0, false},
+		{"origin null", "POST /logout", []string{cookie, "Origin: null"}, 403, CodeOriginForbidden, 0, false},
+		{"bearer from another website", "POST /logout", []string{bearer, "Origin: http://evil.test"}, 403, CodeOriginForbidden, 0, false},
+		{"everywhere, cookie without origin", "POST /all", []string{cookie}, 403, CodeOriginForbidden, 0, false},
+		{"everywhere, another website", "POST /all", []string{cookie, "Origin: http://evil.test"}, 403, CodeOriginForbidden, 0, false},
+		{"everywhere, nobody", "POST /all", []string{webOrigin}, 401, CodeSessionInvalid, 0, false},
+		{"everywhere, cookie and bearer", "POST /all", []string{cookie, bearer, webOrigin}, 401, CodeSessionInvalid, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newHTTPFixture(nil)
+			st := &endStore{readStore: &readStore{on: func(context.Context, int32) error { return ErrNoRow }}}
+			f.s.store = newReads(st, CacheSettings{})
+			app := fiber.New()
+			app.Post("/logout", f.s.LogoutHandler())
+			app.Post("/all", f.s.LogoutAllHandler())
+			a := rawHTTP(t, serveHTTP(t, app, nil), tt.request, "", tt.headers...)
+			if a.status != tt.status || tt.code != "" && a.code(t) != tt.code || tt.code == "" && a.body != "" {
+				t.Fatalf("%d %s", a.status, a.body)
+			}
+			if got := a.header.Values("Set-Cookie"); tt.clears != (len(got) == 2 && got[0] == cleared[0] && got[1] == cleared[1]) || !tt.clears && len(got) != 0 {
+				t.Errorf("cookies %q", got)
+			}
+			if len(st.ended) != tt.asked {
+				t.Errorf("%d tokens reached the database, want %d", len(st.ended), tt.asked)
+			}
+			if strings.Contains(f.log.String(), string(good)) || strings.Contains(fmt.Sprint(f.events), string(good)) {
+				t.Error("a token in the log or an event")
+			}
+		})
+	}
+
+	// a database failure keeps the cookies, and too many requests are refused before the database is asked
+	f := newHTTPFixture(nil)
+	st := &endStore{readStore: &readStore{}, fail: errors.New(planted)}
+	f.s.store = newReads(st, CacheSettings{})
+	f.s.limit = newLimiter(RateLimitSettings{RefreshPerIP: Rate{3, time.Minute}})
+	app := fiber.New()
+	app.Post("/logout", f.s.LogoutHandler())
+	app.Post("/all", f.s.LogoutAllHandler())
+	app.Post("/refresh", f.s.RefreshHandler())
+	addr := serveHTTP(t, app, nil)
+	a := rawHTTP(t, addr, "POST /logout", "", cookie, webOrigin)
+	if a.status != 500 || a.code(t) != CodeSessionFailed || len(a.header.Values("Set-Cookie")) != 0 {
+		t.Errorf("database failure: %d %s %q", a.status, a.body, a.header.Values("Set-Cookie"))
+	}
+	if e := f.lastEvent(); e.Action != "logout" || e.Result != CodeSessionFailed {
+		t.Errorf("event %+v", e)
+	}
+	rawHTTP(t, addr, "POST /logout", "")
+	rawHTTP(t, addr, "POST /refresh", "{}", ctJSON)
+	for _, path := range []string{"/logout", "/all", "/refresh"} { // one limit for the three
+		a := rawHTTP(t, addr, "POST "+path, "{}", ctJSON, cookie, webOrigin)
+		if a.status != 429 || a.code(t) != CodeSessionLimited || a.header.Get("Retry-After") == "" || len(a.header.Values("Set-Cookie")) != 0 {
+			t.Errorf("%s: %d %s", path, a.status, a.body)
+		}
+	}
+}
+
+func TestHTTPRefresh(t *testing.T) {
+	token, _ := newToken()
+	cookie := "Cookie: __Host-shinkai-refresh=" + string(token)
+	body := `{"refresh_nonce":"` + refreshNonce(token) + `"}`
+	phone := `{"refresh_token":"` + string(token) + `"}`
+	pad := func(n int) string { return phone + strings.Repeat(" ", n-len(phone)) }
+	tests := []struct {
+		name, body string
+		headers    []string
+		status     int
+		code       string
+		asked      int32 // looked for in the database
+	}{
+		{"web", body, []string{ctJSON, cookie, webOrigin}, 401, CodeSessionInvalid, 1},
+		{"mobile", phone, []string{ctJSON}, 401, CodeSessionInvalid, 1},
+		{"web without a cookie", body, []string{ctJSON, webOrigin}, 401, CodeSessionInvalid, 0},
+		{"web with two cookies", body, []string{ctJSON, cookie + "; __Host-shinkai-refresh=" + string(token), webOrigin}, 401, CodeSessionInvalid, 0},
+		{"web with the access cookie", body, []string{ctJSON, "Cookie: __Host-shinkai=" + string(token), webOrigin}, 401, CodeSessionInvalid, 0},
+		{"web, token as bearer", `{}`, []string{ctJSON, "Authorization: Bearer " + string(token), webOrigin}, 401, CodeSessionInvalid, 0},
+		{"mobile, token as bearer", `{}`, []string{ctJSON, "Authorization: Bearer " + string(token)}, 401, CodeSessionInvalid, 0},
+		{"mobile, token in a cookie", `{}`, []string{ctJSON, cookie}, 401, CodeSessionInvalid, 0},
+		{"web, token in the body", phone, []string{ctJSON, cookie, webOrigin}, 400, CodeSessionBadInput, 0},
+		{"mobile with a nonce", `{"refresh_nonce":"x","refresh_token":"` + string(token) + `"}`, []string{ctJSON}, 400, CodeSessionBadInput, 0},
+		{"unknown field", `{"refresh_token":"` + string(token) + `","device":{}}`, []string{ctJSON}, 400, CodeSessionBadInput, 0},
+		{"field twice", `{"refresh_token":"x","refresh_token":"` + string(token) + `"}`, []string{ctJSON}, 400, CodeSessionBadInput, 0},
+		{"other spelling", `{"Refresh_Token":"` + string(token) + `"}`, []string{ctJSON}, 400, CodeSessionBadInput, 0},
+		{"no body", "", []string{ctJSON, "Content-Length: 0"}, 400, CodeSessionBadInput, 0},
+		{"text", phone, []string{"Content-Type: text/plain"}, 400, CodeSessionBadInput, 0},
+		{"form", "refresh_token=" + string(token), []string{"Content-Type: application/x-www-form-urlencoded"}, 400, CodeSessionBadInput, 0},
+		{"8 KiB", pad(maxBody), []string{ctJSON}, 401, CodeSessionInvalid, 1},
+		{"8 KiB+1", pad(maxBody + 1), []string{ctJSON}, 400, CodeSessionBadInput, 0},
+		{"signature twice", phone, []string{ctJSON, "Device-Signature: a", "device-signature: a"}, 400, CodeSessionBadInput, 0},
+		{"web without origin", body, []string{ctJSON, cookie}, 400, CodeSessionBadInput, 0}, // no browser: the cookie is not read
+		{"cookie without origin", `{}`, []string{ctJSON, cookie}, 401, CodeSessionInvalid, 0},
+		{"another website", body, []string{ctJSON, cookie, "Origin: http://evil.test"}, 403, CodeOriginForbidden, 0},
+		{"a hidden page", body, []string{ctJSON, cookie, "Sec-Fetch-Site: cross-site"}, 403, CodeOriginForbidden, 0},
+		{"mobile from a web page", phone, []string{ctJSON, "Origin: http://evil.test"}, 403, CodeOriginForbidden, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newHTTPFixture(nil)
+			st := &readStore{on: func(context.Context, int32) error { return ErrNoRow }}
+			f.s.store = newReads(st, CacheSettings{})
+			app := fiber.New()
+			app.Post("/refresh", f.s.RefreshHandler())
+			a := rawHTTP(t, serveHTTP(t, app, nil), "POST /refresh?refresh_token="+string(token), tt.body, tt.headers...)
+			if a.status != tt.status || a.code(t) != tt.code || len(a.header.Values("Set-Cookie")) != 0 {
+				t.Fatalf("%d %s %q", a.status, a.body, a.header.Values("Set-Cookie"))
+			}
+			if st.n.Load() != tt.asked {
+				t.Errorf("%d queries, want %d", st.n.Load(), tt.asked)
+			}
+			if e := f.lastEvent(); e.Action != "refresh" || e.Result != tt.code || e.IP != "127.0.0.1" || e.Reason == "" {
+				t.Errorf("event %+v", e)
+			}
+			if strings.Contains(f.log.String(), string(token)) || strings.Contains(fmt.Sprint(f.events), string(token)) || strings.Contains(a.body, string(token)) {
+				t.Error("the token in the log, an event or the answer")
+			}
+		})
+	}
+}
+
+// A token that names no session gives an event, but a flood of them gives only a few. No token gives none.
+func TestHTTPUnknownTokenEvents(t *testing.T) {
+	f := newHTTPFixture(nil)
+	st := &endStore{readStore: &readStore{on: func(context.Context, int32) error { return ErrNoRow }}}
+	st.ended = []string{"the next one finds nothing"}
+	f.s.store = newReads(st, CacheSettings{})
+	app := fiber.New()
+	app.Get("/session", f.s.SessionHandler())
+	app.Post("/logout", f.s.LogoutHandler())
+	addr := serveHTTP(t, app, nil)
+	count := func() (n int) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, e := range f.events {
+			if e.Reason == "unknown_token" && e.Result == CodeSessionInvalid && e.IP == "127.0.0.1" && e.AccountID == uuid.Nil {
+				n++
+			}
+		}
+		return n
+	}
+	for range 5 {
+		rawHTTP(t, addr, "GET /session", "")
+		rawHTTP(t, addr, "POST /logout", "")
+	}
+	if count() != 0 {
+		t.Fatal("an event for a visitor who isn't signed in")
+	}
+	for i := range 40 {
+		token, _ := newToken()
+		if i%2 == 0 {
+			if a := rawHTTP(t, addr, "GET /session", "", "Authorization: Bearer "+string(token)); a.code(t) != CodeSessionInvalid {
+				t.Fatal(a.body)
+			}
+		} else if a := rawHTTP(t, addr, "POST /logout", "", "Authorization: Bearer "+string(token)); a.status != 204 {
+			t.Fatal(a.status)
+		}
+	}
+	if n := count(); n != 10 {
+		t.Fatalf("%d events for 40 unknown tokens from one address, want 10", n)
+	}
+}
+
 func TestHTTPLanguage(t *testing.T) {
 	f := newHTTPFixture(func(s *Settings) {
 		s.I18n.Locales = []string{"en", "id", "fr"}
@@ -746,8 +954,18 @@ func TestMount(t *testing.T) {
 	if a := rawHTTP(t, addr, "GET /v1/session", ""); a.code(t) != CodeSessionInvalid {
 		t.Error(a)
 	}
+	if a := rawHTTP(t, addr, "POST /v1/session/refresh", "{}", ctJSON); a.code(t) != CodeSessionInvalid {
+		t.Error(a)
+	}
+	if a := rawHTTP(t, addr, "POST /v1/logout", ""); a.status != 204 || a.body != "" {
+		t.Error(a)
+	}
+	if a := rawHTTP(t, addr, "POST /v1/logout/all", ""); a.code(t) != CodeSessionInvalid {
+		t.Error(a)
+	}
 	doc := string(api.JSON())
-	for _, want := range []string{`"/v1/login/step"`, `"NextStep"`, `"SignedIn"`, `"Device-Signature"`, `"409"`, `"loginSetup"`} {
+	for _, want := range []string{`"/v1/login/step"`, `"NextStep"`, `"SignedIn"`, `"Device-Signature"`, `"409"`, `"loginSetup"`,
+		`"/v1/session/refresh"`, `"refreshSession"`, `"RefreshRequest"`, `"/v1/logout"`, `"/v1/logout/all"`, `"logoutAll"`} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("no %s in the document", want)
 		}

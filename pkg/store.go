@@ -55,8 +55,10 @@ type Store interface {
 	// wrong tries
 	// Count counts one try BEFORE it is checked. OK false: blocked now, nothing was counted.
 	Count(ctx context.Context, kind string, hash []byte, r CountRule) (Counted, error)
-	// TakeBack gives a correct try back; n is Counted.Tries of that try.
-	TakeBack(ctx context.Context, kind string, hash []byte, n int) error
+	// TakeBack gives a try back; n is Counted.Tries of that try. It ends a block only if this try started it.
+	// busy is the rule of the count if the try was never checked, and nil for a correct try: then count and block
+	// become what they would be if the try had never come. Only for counts that CountBlocked never touches.
+	TakeBack(ctx context.Context, kind string, hash []byte, n int, busy *CountRule) error
 	// CountBlocked counts a wrong try that was checked during a block. From lockAfter tries on the block is for ever.
 	CountBlocked(ctx context.Context, kind string, hash []byte, lockAfter int) error
 	ClearCounts(ctx context.Context, kinds []string, hashes [][]byte) error // every pair of kind and hash
@@ -65,8 +67,9 @@ type Store interface {
 	InsertLogin(ctx context.Context, l LoginRow, ttl time.Duration) error
 	Login(ctx context.Context, ticketHash []byte) (*LoginRow, error)     // not expired; ErrNoRow
 	LockLogin(ctx context.Context, ticketHash []byte) (*LoginRow, error) // the same, FOR UPDATE
-	// AdvanceLogin notes a correct step and replaces the ticket. false: somebody else used this ticket first.
-	AdvanceLogin(ctx context.Context, ticketHash, newHash []byte, step string, accountID uuid.UUID, loginVersion int, ttl time.Duration) (bool, error)
+	// AdvanceLogin notes a correct step and replaces the ticket. It returns how long the login has left.
+	// false: somebody else used this ticket first.
+	AdvanceLogin(ctx context.Context, ticketHash, newHash []byte, step string, accountID uuid.UUID, loginVersion int, ttl time.Duration) (time.Duration, bool, error)
 	DeleteLogin(ctx context.Context, ticketHash []byte) (bool, error)
 	SetSetupFactor(ctx context.Context, ticketHash []byte, factor uuid.UUID) error
 
@@ -74,7 +77,15 @@ type Store interface {
 	TrimSessions(ctx context.Context, id uuid.UUID, deviceType string, places int) error // deletes places above the limit
 	PutSession(ctx context.Context, s NewSession) (SessionRow, error)
 	SessionByAccess(ctx context.Context, accessHash []byte, web, mobile int) (*SessionRow, error)
-	EndSession(ctx context.Context, accessHash []byte) error
+	// SessionByRefresh finds a session by its refresh token, the current one or the one before. It may have ended.
+	SessionByRefresh(ctx context.Context, refreshHash []byte) (*RefreshRow, error)
+	// RefreshSession replaces both tokens, only if the session is alive at that moment. ErrNoRow: it is not.
+	RefreshSession(ctx context.Context, r SessionRefresh) (*SessionRow, error)
+	// EndSession deletes the session that has this access or refresh token, also the refresh token before the
+	// current one. It returns the account. ErrNoRow: there is none.
+	EndSession(ctx context.Context, tokenHash []byte) (uuid.UUID, error)
+	// Sessions lists the sessions of an account that work or can still be refreshed, the newest login first.
+	Sessions(ctx context.Context, id uuid.UUID, web, mobile int, maxAge, idle time.Duration) ([]SessionView, error)
 
 	// codes by message
 	TakePlace(ctx context.Context, p Place) (Placed, error)
@@ -102,8 +113,9 @@ type Store interface {
 	UseRecoveryCode(ctx context.Context, account uuid.UUID, hash []byte) (bool, error)
 	DeleteFactors(ctx context.Context, account uuid.UUID) error // with recovery codes; raises login_version
 
-	// Purge deletes what no longer matters. Returns the number of rows.
-	Purge(ctx context.Context) (int64, error)
+	// Purge deletes what no longer matters. Returns the number of rows. A session goes when its login is older
+	// than maxAge, or its last refresh older than idle.
+	Purge(ctx context.Context, maxAge, idle time.Duration) (int64, error)
 }
 
 // ErrTaken means that another account already proved this value.
@@ -157,7 +169,8 @@ type CountRule struct {
 	Delays        []time.Duration
 	FinalWait     time.Duration // 0 = until Unlock
 	ResetAfter    time.Duration
-	LockAfter     int // tries in a row until the block is for ever. 0 = never
+	LockAfter     int        // tries in a row until the block is for ever. 0 = never
+	AccountID     *uuid.UUID // the count belongs to this account or to one of its devices: deleted with it. nil for an address
 }
 
 // Counted is the result of counting one try.
@@ -200,6 +213,8 @@ type NewSession struct {
 	AAL            int
 	Methods        []string
 	EmailProved    bool
+	UserAgent      string // cut at 200 characters
+	IPHash         []byte // keyed hash, never the address
 }
 
 // SessionRow is a stored session.
@@ -211,8 +226,33 @@ type SessionRow struct {
 	AAL         int
 	MFAProvedAt *time.Time
 	CreatedAt   time.Time
+	RefreshedAt time.Time
 	ExpiresAt   time.Time
 	Now         time.Time // the clock of the database
+}
+
+// RefreshRow is what a refresh needs to know before it changes anything.
+type RefreshRow struct {
+	ID         uuid.UUID
+	AccountID  uuid.UUID
+	DeviceType string
+	DeviceKey  []byte
+}
+
+// SessionRefresh is a refresh to store. Old is the hash of the refresh token that the device sent.
+type SessionRefresh struct {
+	ID          uuid.UUID
+	AccountID   uuid.UUID
+	Old         []byte
+	AccessHash  []byte
+	RefreshHash []byte
+	AccessTTL   time.Duration
+	MaxAge      time.Duration
+	Idle        time.Duration
+	Retry       time.Duration // how long the token before the current one still works
+	Web, Mobile int           // places
+	UserAgent   string
+	IPHash      []byte
 }
 
 // Place is a request for the sending place of one address.

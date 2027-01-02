@@ -26,7 +26,7 @@ A PIN can be a later step of a login option, such as `["identifier_password", "p
 - Signed-in devices stay signed in: wrong PINs during a login may come from a thief. Planned: wrong PINs **inside** the app will sign everybody out. The PIN calls of the app are not built yet.
 - PIN and password are both something you know. So a PIN does not replace MFA and gives AAL1.
 - Refused as a new PIN with 400 `PIN-VALIDATION`: wrong length (`min_length` to `max_length`, 6 by default), 123456, 111111, other PINs that many people use, a birthday stored in the profile, and digits that are part of the person's own values. This is not counted as a wrong try, and the ticket stays.
-- Checking a PIN needs a place for hashing, like a password. If none gets free in time, the answer is 503 `LOGIN-BUSY` and the try is given back.
+- Checking a PIN needs a place for hashing, like a password. If none gets free in time, the answer is 503 `LOGIN-BUSY` with `Retry-After`, and the try is given back as if it had never come.
 - Forgotten PIN: your app calls `Account.ResetPIN`, and the next login asks for a new one if the option needs it.
 
 ## MFA methods

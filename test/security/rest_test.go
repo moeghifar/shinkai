@@ -524,7 +524,8 @@ func TestPlacesForSessions(t *testing.T) {
 		if a := owner.session(token); a.status != status {
 			t.Errorf("%s: %v, want %d", what, a, status)
 		}
-		s.exec(`UPDATE shinkai_accounts a SET status = o.status, status_until = o.status_until, session_version = o.session_version FROM old o WHERE a.id = o.id`)
+		s.exec(`UPDATE shinkai_accounts a SET status = o.status, status_until = o.status_until FROM old o WHERE a.id = o.id`)
+		s.exec(`UPDATE shinkai_accounts a SET session_version = o.session_version FROM old o WHERE a.id = o.id`) // alone: a new status raises it
 		s.exec(`DELETE FROM shinkai_sessions`)
 		s.exec(`INSERT INTO shinkai_sessions SELECT * FROM olds`)
 		s.exec(`DROP TABLE old, olds`)
@@ -534,7 +535,7 @@ func TestPlacesForSessions(t *testing.T) {
 		check(st, `UPDATE shinkai_accounts SET status = $1`, 401, st)
 	}
 	check("closing", `UPDATE shinkai_accounts SET status = 'closing', status_until = now() + interval '1 day'`, 401)
-	check("suspension that is over, same version", `UPDATE shinkai_accounts SET status = 'suspended', status_until = now() - interval '1 second'`, 200)
+	check("suspension that is over at once: a new status ends the session for good", `UPDATE shinkai_accounts SET status = 'suspended', status_until = now() - interval '1 second'`, 401)
 	check("version up", `UPDATE shinkai_accounts SET session_version = session_version + 1`, 401)
 	check("expired", `UPDATE shinkai_sessions SET expires_at = now()`, 401)
 	check("signed out", `UPDATE shinkai_sessions SET access_hash = NULL`, 401)

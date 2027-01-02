@@ -29,11 +29,11 @@ This page explains what Shinkai is for, how the code is organised, and why. The 
 **First build: login**
 - every way to log in on the [login page](../modules/login/README.md), with PIN and MFA
 - codes and security notices by email; codes also by SMS and WhatsApp
-- creating and checking sessions
+- creating, checking, refreshing and ending sessions
 
 Passkey, device lock and OIDC belong to it but aren't built yet: a config that names them is refused.
 
-**Directly after, before anything goes live:** refresh and logout. The order is in [Next release](../next-release.md).
+**Built directly after:** refresh, logout and sign out everywhere. What comes before anything goes live is in [Next release](../next-release.md).
 
 **Later:** signup, forgotten password, profile, changing MFA while signed in, PIN inside the app, more admin commands than `account create`, `verify` and `unlock`, roles.
 
@@ -100,7 +100,7 @@ sk, err := shinkai.New(ctx, shinkai.Config{
 })
 sk.Mount(api.Group("/v1"))               // 1. xttp: all routes
 app.Post("/masuk", sk.LoginHandler())    // 2. Fiber: your own paths
-res, err := sk.Login.Start(ctx, call)    // 3. direct call, also Challenge, Step, Setup
+res, err := sk.Login.Start(ctx, call)    // 3. direct call, also Challenge, Step, Setup, and sk.Session
 go sk.Run(ctx)                           // sends the codes and cleans up
 ```
 
@@ -159,7 +159,9 @@ It uses the package like everyone else, without private shortcuts. It reads the 
 | The server decides the next step | a client can't skip or swap steps | the client says which step it does |
 | One row per running login | every step works once; passkey answers and OIDC `state` will too | an encrypted ticket that isn't stored: could be used twice |
 | Random tokens, checked in the database | a session can be ended at once, or within `cache.session_ttl` on other servers | JWT: no lookup, but hard to withdraw |
-| Refresh token bound to a device key (refresh isn't built yet) | a stolen refresh token alone is useless | refresh token only |
+| An ended session is deleted | nothing is left that could work again, and an ended token looks like an unknown one | a row that is marked as ended |
+| A new status ends the sessions in the database, by a trigger | it also holds for a status that is set with SQL, and nothing comes back when a suspension ends | a rule in the Go code only |
+| Refresh token bound to a device key | a stolen refresh token alone is useless | refresh token only |
 | PBKDF2 by default | NIST-approved, needs almost no memory | Argon2id is only read, for imported users. bcrypt reads only 72 bytes |
 | Password hashes are encrypted | the key can be changed without new passwords | an HMAC with the key: a change needs every password again |
 | Codes are calculated, not stored | a stolen database has no codes, not even a hash of one | a stored hash: 6 digits can be tried out quickly |

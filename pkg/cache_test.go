@@ -58,7 +58,18 @@ func (f *readStore) SessionByAccess(ctx context.Context, _ []byte, _, _ int) (*S
 	}
 	return &r, nil
 }
-func (f *readStore) EndSession(context.Context, []byte) error     { return nil }
+func (f *readStore) SessionByRefresh(ctx context.Context, _ []byte) (*RefreshRow, error) {
+	return &RefreshRow{}, f.query(ctx)
+}
+func (f *readStore) Sessions(ctx context.Context, _ uuid.UUID, _, _ int, _, _ time.Duration) ([]SessionView, error) {
+	return []SessionView{{}}, f.query(ctx)
+}
+func (f *readStore) EndSession(context.Context, []byte) (uuid.UUID, error) {
+	return f.row.AccountID, nil
+}
+func (f *readStore) RefreshSession(context.Context, SessionRefresh) (*SessionRow, error) {
+	return &f.row, nil
+}
 func (f *readStore) EndSessions(context.Context, uuid.UUID) error { return nil }
 
 func hold(gate chan struct{}) func(context.Context, int32) error {
@@ -87,6 +98,11 @@ func TestReadsShare(t *testing.T) {
 		})
 	}
 	add("login", func(ctx context.Context, s Store) error { _, err := s.Login(ctx, h); return err })
+	add("refresh token", func(ctx context.Context, s Store) error { _, err := s.SessionByRefresh(ctx, h); return err })
+	add("list", func(ctx context.Context, s Store) error {
+		_, err := s.Sessions(ctx, a, 1, 1, time.Hour, time.Hour)
+		return err
+	})
 	for _, p := range [][2]int{{1, 1}, {1, 2}, {2, 1}} {
 		add(fmt.Sprint("session", p), func(ctx context.Context, s Store) error { _, err := s.SessionByAccess(ctx, h, p[0], p[1]); return err })
 	}
@@ -375,7 +391,15 @@ func TestSessionCacheSize(t *testing.T) {
 func TestSessionCacheLateStore(t *testing.T) {
 	h := rnd()
 	for name, end := range map[string]func(context.Context, Store, uuid.UUID) error{
-		"EndSession":  func(ctx context.Context, s Store, _ uuid.UUID) error { return s.EndSession(ctx, h) },
+		"EndSession": func(ctx context.Context, s Store, _ uuid.UUID) error { _, err := s.EndSession(ctx, h); return err },
+		"EndSession by the refresh token": func(ctx context.Context, s Store, _ uuid.UUID) error {
+			_, err := s.EndSession(ctx, rnd())
+			return err
+		},
+		"RefreshSession": func(ctx context.Context, s Store, id uuid.UUID) error {
+			_, err := s.RefreshSession(ctx, SessionRefresh{AccountID: id})
+			return err
+		},
 		"EndSessions": func(ctx context.Context, s Store, id uuid.UUID) error { return s.EndSessions(ctx, id) },
 		"Tx": func(ctx context.Context, s Store, id uuid.UUID) error {
 			return s.Tx(ctx, func(tx Store) error { return tx.EndSessions(ctx, id) })
@@ -436,9 +460,21 @@ func TestSessionCacheEnds(t *testing.T) {
 	for name, end := range map[string]func(NewSession) error{
 		"replaced": func(s NewSession) error { put(s.AccountID, 1); return nil },
 		"trimmed":  func(s NewSession) error { put(s.AccountID, 2); return r.TrimSessions(ctx, s.AccountID, "web", 0) },
-		"logout":   func(s NewSession) error { return r.EndSession(ctx, s.AccessHash) },
+		"logout":   func(s NewSession) error { _, err := r.EndSession(ctx, s.AccessHash); return err },
+		"logout by the refresh token": func(s NewSession) error {
+			id, err := r.EndSession(ctx, s.RefreshHash)
+			e.is(id, s.AccountID)
+			return err
+		},
 		"logout in Tx": func(s NewSession) error {
-			return r.Tx(ctx, func(tx Store) error { return tx.EndSession(ctx, s.AccessHash) })
+			return r.Tx(ctx, func(tx Store) error { _, err := tx.EndSession(ctx, s.AccessHash); return err })
+		},
+		"refresh": func(s NewSession) error {
+			row, err := r.SessionByRefresh(ctx, s.RefreshHash)
+			e.ok(err)
+			_, err = r.RefreshSession(ctx, SessionRefresh{ID: row.ID, AccountID: row.AccountID, Old: s.RefreshHash, AccessHash: rnd(), RefreshHash: rnd(),
+				AccessTTL: time.Hour, MaxAge: time.Hour, Idle: time.Hour, Web: 2, Mobile: 1})
+			return err
 		},
 		"new password": func(s NewSession) error { return r.EndSessions(ctx, s.AccountID) },
 		"suspended": func(s NewSession) error {
@@ -506,7 +542,8 @@ func TestReadsKnowEveryMethod(t *testing.T) {
 		" TouchDevice ForgetDevices Devices Count TakeBack CountBlocked ClearCounts InsertLogin LockLogin AdvanceLogin DeleteLogin SetSetupFactor" +
 		" TakePlace StartCode CountCode EndCode ResetPlace ClaimCode FinishCode QueueNotice ClaimNotice SentNotice RetryNotice" +
 		" InsertFactor UseFactorCounter ActivateFactor ReplaceRecoveryCodes UseRecoveryCode DeleteFactors Purge "
-	known := " Tx AccountByIdentifier AccountByID Identity Login Factors Factor SessionByAccess TrimSessions PutSession EndSession EndSessions "
+	known := " Tx AccountByIdentifier AccountByID Identity Login Factors Factor SessionByAccess SessionByRefresh Sessions TrimSessions PutSession" +
+		" RefreshSession EndSession EndSessions "
 	for m := range reflect.TypeFor[Store]().Methods() {
 		if !strings.Contains(alone+known, " "+m.Name+" ") {
 			t.Error("new method:", m.Name, "- a plain read outside of a transaction must go through share, see above")

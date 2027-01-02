@@ -26,6 +26,9 @@ const (
 	CodeMFARequired     = "MFA-REQUIRED"
 	CodeSessionInvalid  = "SESSION-INVALID"
 	CodeSessionFailed   = "SESSION-FAILED"
+	CodeSessionBadInput = "SESSION-VALIDATION"
+	CodeSessionNonceOld = "SESSION-NONCE-OLD"
+	CodeSessionLimited  = "SESSION-RATE-LIMITED"
 	CodeAccountInvalid  = "ACCOUNT-VALIDATION"
 	CodeAccountMissing  = "ACCOUNT-NOT-FOUND"
 	CodeAccountFailed   = "ACCOUNT-FAILED"
@@ -52,6 +55,9 @@ var errorTable = map[string]xerr.Error{
 	CodeMFARequired:     {Status: 403, Title: "Please confirm with a second step"},
 	CodeSessionInvalid:  {Status: 401, Title: "Not signed in"},
 	CodeSessionFailed:   {Status: 500, Title: "Session could not be checked"},
+	CodeSessionBadInput: {Status: 400, Title: "Invalid input"},
+	CodeSessionNonceOld: {Status: 409, Title: "Another page refreshed first, please try again"},
+	CodeSessionLimited:  {Status: 429, Title: "Too many requests, please wait"},
 	CodeAccountInvalid:  {Status: 400, Title: "Invalid input"},
 	CodeAccountMissing:  {Status: 404, Title: "Account not found"},
 	CodeAccountFailed:   {Status: 500, Title: "Account could not be changed"},

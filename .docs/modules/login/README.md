@@ -123,7 +123,7 @@ The header `Device-Signature` signs the whole body with this key: see [Device si
 | 7 | find the account, its `login_version`, and whether the device is known; one query, the same for unknown addresses | go on with a dummy password |
 | 8 | not for known devices: wrong tries of this IP, and requests of this IP for this identifier | 429 `LOGIN-RATE-LIMITED` |
 | 9 | count this try, before anything is checked | 429 `LOGIN-RATE-LIMITED` while blocked |
-| 10 | check the password, always the same work. If no place for hashing gets free within `max_wait`, the try is given back | 401 `LOGIN-INVALID`, 503 `LOGIN-BUSY` |
+| 10 | check the password, always the same work. If no place for hashing gets free within `max_wait`, the try is given back, together with a block that it helped to start | 401 `LOGIN-INVALID`, 503 `LOGIN-BUSY` with `Retry-After` |
 | 11 | `shinkai_account_status` is `active` | 401 `LOGIN-INVALID` |
 | 12 | an old form of hash is stored again in the current form. The login goes on if that fails | |
 | 13 | in one transaction: lock the account, check status and `login_version` again, give the try back | 401 `LOGIN-INVALID` |
@@ -171,7 +171,7 @@ Set-Cookie: __Host-shinkai-refresh=<token>; Max-Age=604800; Path=/; HttpOnly; Se
   "refresh_nonce": "<43 characters>"
 }
 ```
-Mobile gets `access_token` and `refresh_token` in the body and no cookies. Two more fields come only sometimes: `recovery_codes` after the first MFA method was added, and `mfa_setup` in the [grace period](pin-and-mfa.md#adding-a-missing-pin-or-mfa-method). `POST /v1/session/refresh` isn't built yet, so nothing uses the refresh token and `refresh_nonce` today.
+Mobile gets `access_token` and `refresh_token` in the body and no cookies. Two more fields come only sometimes: `recovery_codes` after the first MFA method was added, and `mfa_setup` in the [grace period](pin-and-mfa.md#adding-a-missing-pin-or-mfa-method). The refresh token and `refresh_nonce` are for [`POST /v1/session/refresh`](../session/README.md#refresh).
 
 **Something is missing**
 ```http
@@ -179,7 +179,7 @@ HTTP/1.1 202 Accepted
 
 { "ticket": "<43 characters>", "expires_in": 900, "next": { "action": "verify", "methods": ["mfa_authenticator", "recovery_code"] } }
 ```
-`action` is `verify` (prove one of these) or `setup` (add one of these). `expires_in` is always `ticket_ttl`. It doesn't show the limit of 1 hour in total, so in a long login the ticket can end earlier.
+`action` is `verify` (prove one of these) or `setup` (add one of these). `expires_in` is the number of seconds that the ticket really has left: `ticket_ttl`, or less near the end of the 1 hour that a login may take in total.
 
 **One more step**
 ```json
@@ -241,11 +241,11 @@ For `phone_otp`, `channel` is optional: without it the channel of the first step
 - **The account is locked once in the transaction.** The lock stays until the end, so reading it again after a change needs no second lock.
 - **The lock and the read are two statements.** With one, PostgreSQL would show the other tables as they were before the wait for the lock.
 - Step 12 asks again what is needed, because two requests can prove two steps at the same moment, or the account got a new method meanwhile.
-- Until the first step is proven, every refused code also counts as one failure of the IP.
+- Until the first step is proven, every wrong code also counts as one failure of the IP address. A request that is refused with 429, or that fails with 500, counts nothing there: only a wrong answer does.
 - A wrong try leaves the ticket as it is. Only `PIN-LOCKED`, `MFA-LOCKED` and `LOGIN-EXPIRED` mean: start again.
 - A wrong PIN, authenticator or recovery code that starts a wait says so: `PIN-INVALID` or `MFA-INVALID` with `meta.retry_after`. These steps come only after a proven first step.
 - The ticket lasts 15 minutes from the last correct step, at most 1 hour in total.
-- **`login_version`** goes up when an identifier is verified, a PIN or MFA method is added or removed, and when all sessions are ended. New passwords, status changes and OIDC links will do the same when they are built. Every other running login of the account then ends. If a login makes the change itself, it compares the old number, raises it and writes the new one into its own row, all in one transaction. A block or a rehash doesn't raise it. So a removed method or an old PIN can't finish a login.
+- **`login_version`** goes up when an identifier is verified, a PIN or MFA method is added or removed, when all sessions are ended, and when the status of the account changes. New passwords and OIDC links will do the same when they are built. Every other running login of the account then ends. If a login makes the change itself, it compares the old number, raises it and writes the new one into its own row, all in one transaction. A block or a rehash doesn't raise it. So a removed method or an old PIN can't finish a login.
 
 ### What each call costs
 
@@ -276,7 +276,7 @@ In one transaction, with the login row locked first and then the account row:
 1. Check status and `login_version` again, and what is missing. If something is, answer 202 and create nothing.
 2. Delete the login row. If it is gone already, stop. A password-only login has no row; it uses the `login_version` it read together with the password.
 3. Delete places above `max_devices`. Then find a place: the same device takes its own again, otherwise a free one, otherwise one with a dead session, otherwise the one of this type that was refreshed longest ago.
-4. Store the hashes of the two new tokens, the `methods`, the `aal` and the time of MFA.
+4. Store the hashes of the two new tokens, the `methods`, the `aal` and the time of MFA. For the [list of devices](../session/README.md#devices) also the `User-Agent`, cut at 200 characters, and a keyed hash of the IP address, both of the call that finished the login.
 5. Queue the notice `new_device` if the device was not known and `first_login_at` is set.
 6. Set `first_login_at` if it is empty. Count one login of the grace period if it was used.
 7. Note the device as known. Clear the counts of the methods used, as in [Limits](../../architecture/security.md#limits).
@@ -293,14 +293,14 @@ Planned with OIDC: a join stores the link, fills the empty fields and queues `oi
 | 1 | everything else, also a code by message with an authenticator. NIST doesn't accept codes by email |
 
 - Planned device lock: the server will have to trust your app that finger, face or phone lock was asked.
-- Your app asks for AAL2 with `RequireSession(WithAAL(2))`. It counts for `aal2_max_age`, 24 hours. After that the person stays signed in, but such pages answer 403 `MFA-REQUIRED`. The calls for signed-in users are not built yet, so a new login is the way to prove MFA again.
+- Your app asks for AAL2 with `RequireSession(WithAAL(2))`. It counts for `aal2_max_age`, 24 hours. After that the person stays signed in, but such pages answer 403 `MFA-REQUIRED`. A refresh doesn't renew it. The calls for signed-in users are not built yet, so a new login is the way to prove MFA again.
 
 ## Go usage
 
 | Way | Code |
 |---|---|
-| xttp | `sk.Mount(api.Group("/v1"))`: all calls, also `GET /session` |
-| Fiber | `app.Post("/masuk", sk.LoginHandler())`, and `OptionsHandler`, `ChallengeHandler`, `StepHandler`, `SetupHandler`: your own paths |
+| xttp | `sk.Mount(api.Group("/v1"))`: all calls, also those for the [session](../session/README.md) and the [logout](../logout/README.md) |
+| Fiber | `app.Post("/masuk", sk.LoginHandler())`, and `OptionsHandler`, `ChallengeHandler`, `StepHandler`, `SetupHandler`: your own paths. For sessions: `SessionHandler`, `RefreshHandler`, `LogoutHandler`, `LogoutAllHandler` |
 | Direct | `sk.Login.Start(ctx, call)`, then `Challenge`, `Step`, `Setup` |
 
 Every direct call takes a `SignedCall`: the body exactly as the device sent it, its `Device-Signature`, the client's IP, and `Web: true` if the client is a browser whose `Origin` you checked. Without the IP, or if `Web` doesn't fit the type of the device, the call is refused. Pass the bytes on unchanged, because the signature covers them. [examples/direct](../../../examples/direct/main.go) shows it. The returned error hides the same reasons as HTTP.
@@ -319,6 +319,7 @@ These are the statements of the default store for PostgreSQL. **Times:** `now()`
 | `$5` | `final.wait`; NULL = until `Unlock` |
 | `$6` | `reset_after` |
 | `$7` | `lock_after`; 0 = never |
+| `$8` | the account, for a count of an account or of a known device: the row is deleted with it. NULL for the count of an address |
 
 For the PIN, `$3` is 1 and `$4` is the written-out list from [PIN](pin-and-mfa.md#pin). The authenticator has a written-out list too, see [Wrong codes](pin-and-mfa.md#wrong-codes). `BLOCK` stands for the same text in both places:
 
@@ -329,8 +330,8 @@ CASE WHEN $7::int > 0 AND n >= $7::int THEN 'infinity'
     WHEN n / $3::int <= cardinality($4::interval[]) THEN c + ($4::interval[])[n / $3::int]
     WHEN $5::interval IS NULL THEN 'infinity' ELSE c + $5::interval END
 
-INSERT INTO shinkai_attempts AS t (kind, lookup_hash, tries, banned_until, updated_at, reset_at)
-SELECT $1, $2, n, BLOCK, c, c + $6::interval FROM (SELECT clock_timestamp() AS c, 1 AS n) x
+INSERT INTO shinkai_attempts AS t (kind, lookup_hash, tries, banned_until, updated_at, reset_at, account_id)
+SELECT $1, $2, n, BLOCK, c, c + $6::interval, $8::uuid FROM (SELECT clock_timestamp() AS c, 1 AS n) x
 ON CONFLICT (kind, lookup_hash) DO UPDATE SET (tries, banned_until, updated_at, reset_at) = (
     SELECT n, BLOCK, c, c + $6::interval
     FROM (SELECT clock_timestamp() AS c, CASE
@@ -342,12 +343,17 @@ RETURNING tries, coalesce(banned_until = 'infinity', false),
     CASE WHEN isfinite(banned_until) THEN banned_until - updated_at ELSE interval '0' END;
 ```
 
-**2. Give a correct try back.** `$3` is the number this try got in query 1. It takes back only itself, never the block of somebody else's tries.
+**2. Give a try back.** `$3` is the number this try got in query 1. A correct try takes back only itself, and its own block if it started one, never the block of somebody else's tries: then `$8` is false.
+
+A try that ended as `LOGIN-BUSY` was never checked. For it `$8` is true, and `$4` to `$7` are the rule of query 1 (`tries_per_delay`, `delays`, `final.wait`, `lock_after`). Count and block then become what they would be if this try had never come: the block is calculated again for one try less, from the time of the newest counted try. A block that was only reached because of the unchecked try goes, and the next checked wrong try starts it again. So the block comes with the 10th **checked** password: not earlier, and never later, and no wait gets shorter than the checked tries have earned. Only passwords and PINs use it. No try is counted during a block, so the newest counted try is the one that started it. The counts of codes by message can grow during a block, so they never use it.
 
 ```sql
-UPDATE shinkai_attempts
-SET tries = tries - 1, banned_until = CASE WHEN tries = $3 THEN NULL ELSE banned_until END,
-    reset_at = CASE WHEN tries = 1 THEN clock_timestamp() ELSE reset_at END
+UPDATE shinkai_attempts t
+SET tries = t.tries - 1,
+    banned_until = CASE WHEN t.tries = $3 THEN NULL
+        WHEN $8::boolean THEN (SELECT BLOCK FROM (SELECT t.tries - 1 AS n, t.updated_at AS c) x) -- BLOCK of query 1, with $4 to $7
+        ELSE t.banned_until END,
+    reset_at = CASE WHEN t.tries = 1 THEN clock_timestamp() ELSE t.reset_at END
 WHERE kind = $1 AND lookup_hash = $2 AND tries > 0;
 ```
 
@@ -358,14 +364,15 @@ WITH l AS MATERIALIZED (SELECT * FROM shinkai_logins WHERE ticket_hash = $1 FOR 
 SELECT * FROM l WHERE expires_at > clock_timestamp(); -- the code names the columns
 ```
 
-**4. Note a correct step and replace the ticket.** `$1` old ticket hash, `$2` new one, `$3` the step, `$4` and `$5` the account and its `login_version`, `$6` `ticket_ttl`. No row changed means: somebody else used this ticket first.
+**4. Note a correct step and replace the ticket.** `$1` old ticket hash, `$2` new one, `$3` the step, `$4` and `$5` the account and its `login_version`, `$6` `ticket_ttl`. No row changed means: somebody else used this ticket first. The time that comes back is `expires_in`.
 
 ```sql
 UPDATE shinkai_logins
 SET ticket_hash = $2, done = done || $3::text, account_id = $4, login_version = $5, challenge = NULL, code_at = NULL,
     setup_factor = NULL, expires_at = least(clock_timestamp() + $6::interval, created_at + interval '1 hour')
 WHERE ticket_hash = $1 AND expires_at > clock_timestamp() AND NOT $3::text = ANY(done)
-    AND (account_id IS NULL OR account_id = $4);
+    AND (account_id IS NULL OR account_id = $4)
+RETURNING expires_at - clock_timestamp();
 ```
 
 **5. Finish the login.** No row deleted means: already finished or expired, so no session.
@@ -383,10 +390,11 @@ DELETE FROM shinkai_logins WHERE ticket_hash = $1 AND expires_at > clock_timesta
 | `$7`, `$8`, `$9` | hashes of both tokens, `access_ttl` |
 | `$10`, `$11`, `$12` | AAL, methods, whether a code by email was proven |
 | `$13` | `max_age` |
+| `$14`, `$15` | `User-Agent`, keyed hash of the IP address |
 
 ```sql
 INSERT INTO shinkai_sessions (account_id, device_type, slot, id, session_version, device_key, access_hash, refresh_hash,
-    created_at, refreshed_at, expires_at, aal, methods, mfa_proved_at, email_proved_at)
+    created_at, refreshed_at, expires_at, aal, methods, mfa_proved_at, email_proved_at, user_agent, last_ip_hash)
 SELECT $1, $2, coalesce(
     (SELECT slot FROM shinkai_sessions WHERE account_id = $1 AND device_type = $2 AND device_key = $6 AND slot <= $3::int
      ORDER BY slot LIMIT 1),
@@ -395,14 +403,15 @@ SELECT $1, $2, coalesce(
     (SELECT slot FROM shinkai_sessions WHERE account_id = $1 AND device_type = $2 AND slot <= $3::int
      ORDER BY access_hash IS NOT NULL AND created_at > c - $13::interval, refreshed_at, slot LIMIT 1)),
     $4, $5, $6, $7, $8, c, c, c + least($9::interval, $13::interval), $10::smallint, $11::text[],
-    CASE WHEN $10::smallint = 2 THEN c END, CASE WHEN $12::boolean THEN c END
+    CASE WHEN $10::smallint = 2 THEN c END, CASE WHEN $12::boolean THEN c END, nullif($14::text, ''), $15::bytea
 FROM (SELECT clock_timestamp() AS c) x
 ON CONFLICT (account_id, device_type, slot) DO UPDATE SET
     id = excluded.id, session_version = excluded.session_version, device_key = excluded.device_key,
     access_hash = excluded.access_hash, refresh_hash = excluded.refresh_hash, previous_refresh_hash = NULL,
     created_at = excluded.created_at, refreshed_at = excluded.refreshed_at, expires_at = excluded.expires_at, aal = excluded.aal,
-    methods = excluded.methods, mfa_proved_at = excluded.mfa_proved_at, email_proved_at = excluded.email_proved_at
-RETURNING id, account_id, device_type, methods, aal, mfa_proved_at, created_at, expires_at, created_at;
+    methods = excluded.methods, mfa_proved_at = excluded.mfa_proved_at, email_proved_at = excluded.email_proved_at,
+    user_agent = excluded.user_agent, last_ip_hash = excluded.last_ip_hash
+RETURNING id, account_id, device_type, methods, aal, mfa_proved_at, created_at, refreshed_at, expires_at, created_at;
 ```
 
 ## Acceptance tests

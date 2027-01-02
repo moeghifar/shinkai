@@ -265,6 +265,9 @@ func testService(t *testing.T) {
 		for _, r := range all {
 			if r.code() == "LOGIN-BUSY" {
 				busy++
+				if r.status != 503 || r.retry() != 1 || r.header.Get("Retry-After") != "1" {
+					c.Errorf("LOGIN-BUSY doesn't say when to try again: %d, retry_after %d, Retry-After %q", r.status, r.retry(), r.header.Get("Retry-After"))
+				}
 			}
 		}
 		_, _, text := good(all)
@@ -274,7 +277,7 @@ func testService(t *testing.T) {
 		}
 		a := newApp(c, s, "mobile")
 		a.signedIn(d, p, a.password(p), 1, pw)
-		c.proved("%s; %d tries counted; then 200", text, tries)
+		c.proved("%s, each with Retry-After 1; %d tries counted; then 200", text, tries)
 	})
 
 	check(t, "master key: wrong, missing, short, all zero", "", func(c *C) {
@@ -576,6 +579,9 @@ func testExamples(t *testing.T) {
 		if !strings.Contains(end, "Signed in as account "+p.id.String()+" with identifier_password + email_otp + pin + mfa_authenticator, AAL2") || strings.Count(end, "-") < 40 {
 			c.Errorf("the client doesn't say who is signed in")
 		}
+		if !strings.Contains(end, "New tokens without a new login") || !strings.HasSuffix(strings.TrimSpace(end), "Signed out") || x.sessions(c, p) != 0 {
+			c.Errorf("the client doesn't refresh and sign out: %d sessions", x.sessions(c, p))
+		}
 		end = talk("email_otp", func(ask func(string) string, say func(string)) {
 			ask("Code for email_otp")
 			say(w.inbox.take(c, p.email).code)
@@ -587,9 +593,9 @@ func testExamples(t *testing.T) {
 		if !strings.Contains(end, "with email_otp + mfa_authenticator, AAL1") {
 			c.Errorf("second login: %s", end)
 		}
-		if x.sessions(c, p) != 1 {
-			c.Errorf("%d sessions", x.sessions(c, p))
+		if !strings.HasSuffix(strings.TrimSpace(end), "Signed out") || x.sessions(c, p) != 0 {
+			c.Errorf("%d sessions after the client signed out", x.sessions(c, p))
 		}
-		c.proved("password, code by mail, new PIN, new authenticator: AAL2; then email code and authenticator: AAL1")
+		c.proved("password, code by mail, new PIN, new authenticator: AAL2; then email code and authenticator: AAL1; each time a refresh and a logout, no session is left")
 	})
 }

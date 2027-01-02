@@ -5,7 +5,7 @@ CREATE TABLE shinkai_migrations (                 -- which versions of this sche
     version    integer     PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO shinkai_migrations (version) VALUES (2);
+INSERT INTO shinkai_migrations (version) VALUES (3);
 
 CREATE TABLE shinkai_keys (
     id         bigint      PRIMARY KEY CHECK (id > 0),
@@ -85,8 +85,8 @@ CREATE TABLE shinkai_sessions (
     methods               text[]      NOT NULL,      -- how this person logged in, such as {identifier_password,pin}
     mfa_proved_at         timestamptz,               -- AAL2 counts from here
     email_proved_at       timestamptz,               -- last correct email code in this session
-    user_agent            text        CHECK (char_length(user_agent) <= 200), -- for the list of devices; not used yet
-    last_ip_hash          bytea       CHECK (octet_length(last_ip_hash) = 32), -- HMAC of the last IP address, never the address; not used yet
+    user_agent            text        CHECK (char_length(user_agent) <= 200), -- of the login or the last refresh, for the list of devices
+    last_ip_hash          bytea       CHECK (octet_length(last_ip_hash) = 32), -- HMAC of the IP address of the login or the last refresh, never the address
     PRIMARY KEY (account_id, device_type, slot)
 );
 
@@ -97,6 +97,7 @@ CREATE TABLE shinkai_attempts (
     banned_until timestamptz,                     -- next try allowed then; 'infinity' = until unlocked
     updated_at   timestamptz NOT NULL DEFAULT now(),
     reset_at     timestamptz NOT NULL,            -- without another try, the row means nothing from then
+    account_id   uuid        REFERENCES shinkai_accounts (id) ON DELETE CASCADE, -- set for the counts of an account or a known device: deleted with it. NULL for an address
     PRIMARY KEY (kind, lookup_hash)
 );
 
@@ -222,9 +223,29 @@ CREATE INDEX shinkai_logins_setup_idx ON shinkai_logins (setup_factor) WHERE set
 CREATE INDEX shinkai_otp_account_idx ON shinkai_otp (account_id) WHERE account_id IS NOT NULL;
 CREATE INDEX shinkai_notices_account_idx ON shinkai_notices (account_id);
 
+-- Refresh and logout find a session by the refresh token before the current one.
+CREATE INDEX shinkai_sessions_previous_idx ON shinkai_sessions (previous_refresh_hash) WHERE previous_refresh_hash IS NOT NULL;
+CREATE INDEX shinkai_attempts_account_idx ON shinkai_attempts (account_id) WHERE account_id IS NOT NULL;
+
+-- A new status ends every session and running login of the account for good, also when it is set with your own SQL:
+-- nothing comes back when a suspension ends.
+CREATE FUNCTION shinkai_status_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.session_version := greatest(NEW.session_version, OLD.session_version + 1);
+    NEW.login_version := greatest(NEW.login_version, OLD.login_version + 1);
+    DELETE FROM shinkai_sessions WHERE account_id = NEW.id;
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER shinkai_accounts_status BEFORE UPDATE OF status, status_until ON shinkai_accounts
+    FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.status_until IS DISTINCT FROM NEW.status_until)
+    EXECUTE FUNCTION shinkai_status_changed();
+
 -- What Purge looks for every hour. Without these it would read whole tables.
 CREATE INDEX shinkai_accounts_closing_idx ON shinkai_accounts (status_until) WHERE status = 'closing';
 CREATE INDEX shinkai_sessions_created_idx ON shinkai_sessions (created_at);
+CREATE INDEX shinkai_sessions_refreshed_idx ON shinkai_sessions (refreshed_at);
+CREATE INDEX shinkai_devices_last_idx ON shinkai_devices (last_login_at);
 CREATE INDEX shinkai_attempts_reset_idx ON shinkai_attempts (reset_at) WHERE banned_until IS DISTINCT FROM 'infinity';
 CREATE INDEX shinkai_factors_pending_idx ON shinkai_factors (created_at) WHERE status = 'pending';
 CREATE INDEX shinkai_otp_requested_idx ON shinkai_otp (requested_at);

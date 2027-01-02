@@ -153,6 +153,51 @@ func TestLogin(t *testing.T) {
 	}
 }
 
+// After the login: a signed refresh with the token in the body, and a logout with the token as bearer.
+func TestRefreshAndLogout(t *testing.T) {
+	dev, err := device.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		body, _ := io.ReadAll(r.Body)
+		switch r.URL.Path {
+		case "/v1/session/refresh":
+			sum := sha256.Sum256(body)
+			if string(body) != `{"refresh_token":"rt"}` || r.Method != http.MethodPost || r.Header.Get("Origin") != "" ||
+				!verify(t, dev.PublicKey(), r.Header.Get("Device-Signature"), "shinkai/v1/session/refresh", base64.RawURLEncoding.EncodeToString(sum[:])) {
+				t.Errorf("refresh: body %s", body)
+			}
+			io.WriteString(w, `{"access_token":"at2","refresh_token":"rt2","refresh_nonce":"n2"}`)
+		case "/v1/logout":
+			if len(body) != 0 || r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer rt2" || r.URL.RawQuery != "" {
+				t.Errorf("logout: body %q, Authorization %q", body, r.Header.Get("Authorization"))
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"errors":[{"status":"401","code":"SESSION-INVALID","title":"no"}]}`)
+		}
+	}))
+	defer srv.Close()
+	c := &client{base: srv.URL, http: srv.Client(), dev: dev, out: io.Discard}
+	s, err := c.refresh("rt")
+	if err != nil || s.AccessToken != "at2" || s.RefreshToken != "rt2" {
+		t.Fatal(s, err)
+	}
+	if err := c.logout(s.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.session(s.AccessToken); err == nil || !strings.Contains(err.Error(), "SESSION-INVALID") {
+		t.Error("the session after the logout:", err)
+	}
+	if calls != 3 {
+		t.Error(calls, "calls")
+	}
+}
+
 func TestCheckURL(t *testing.T) {
 	for u, ok := range map[string]bool{
 		"https://login.example.com": true, "http://localhost:8080": true, "http://127.0.0.1:1": true, "http://[::1]:1": true,

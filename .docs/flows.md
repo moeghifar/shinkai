@@ -13,8 +13,9 @@ wrote down the request and the answer. If an answer isn't the expected one, the 
 
 Tickets, tokens, keys, signatures and authenticator secrets are shown with their first 8 characters and `…`.
 
-**Not recorded:** codes by SMS and WhatsApp (they need a provider), and what isn't built yet: refresh, logout, passkeys,
-login with Google.
+**Not recorded:** codes by SMS and WhatsApp (they need a provider); refresh and logout, which were built after this
+recording: their answers are on the pages [Session](modules/session/README.md#refresh) and
+[Logout](modules/logout/README.md); and what isn't built yet: passkeys, login with Google.
 
 ## The scenarios
 

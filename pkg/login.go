@@ -86,7 +86,7 @@ func (l *Login) start(ctx context.Context, ev *Event, c SignedCall) (*LoginResul
 		return nil, wait(CodeRateLimited, n)
 	}
 	if in.Method == MethodPassword {
-		return l.password(ctx, ev, in, dev, ip)
+		return l.password(ctx, ev, in, dev, ip, c.UserAgent)
 	}
 	return l.firstCode(ctx, ev, in, dev, ip)
 }
@@ -155,7 +155,7 @@ func orNil(a *Account, err error) (*Account, error) {
 	return a, err
 }
 
-func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *device, ip netip.Addr) (*LoginResult, error) {
+func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *device, ip netip.Addr, agent string) (*LoginResult, error) {
 	s := l.s
 	field, clean, ok := s.id.resolve(in.Identifier)
 	if !ok {
@@ -196,7 +196,7 @@ func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *dev
 	right, outdated, err := s.hash.verify(ctx, who{ip, known}, pw, string(encoded))
 	if err != nil {
 		if IsCode(err, CodeBusy) {
-			return nil, errors.Join(err, s.store.TakeBack(ctx, c.kind, c.hash, try.Tries))
+			return nil, errors.Join(err, s.store.TakeBack(ctx, c.kind, c.hash, try.Tries, &c.rule))
 		}
 		return nil, err
 	}
@@ -219,7 +219,7 @@ func (l *Login) password(ctx context.Context, ev *Event, in LoginInput, dev *dev
 		s.rehash(ctx, a, who{ip, known}, pw)
 	}
 	r := &LoginRow{FirstMethod: MethodPassword, Done: []string{MethodPassword}, DeviceType: dev.typ, DeviceKey: dev.key, AccountID: &a.ID, LoginVersion: a.LoginVersion}
-	out, err := l.next(ctx, ev, r, dev.hash, &taken{c, try.Tries}, nil)
+	out, err := l.next(ctx, ev, r, dev.hash, &taken{c, try.Tries}, nil, agent)
 	if err == nil || IsCode(err, CodeStepUnavailable) {
 		s.limit.unpair(ip, lookup, hit)
 	}
@@ -260,8 +260,12 @@ func (l *Login) firstCode(ctx context.Context, ev *Event, in LoginInput, dev *de
 		return nil, err
 	}
 	ticket, hash := newToken()
-	r := LoginRow{TicketHash: hash, FirstMethod: in.Method, DeviceType: dev.typ, DeviceKey: dev.key, Lookup: lookup, Channel: channel, Locale: s.msg.locale(in.Locale)}
-	ask := codeAsk{Method: in.Method, Ticket: hash, Lookup: lookup, Lane: "open", Channel: channel, Purpose: "login", Locale: r.Locale}
+	wish := ""
+	if slices.Contains(s.set.I18n.Locales, in.Locale) {
+		wish = in.Locale
+	}
+	r := LoginRow{TicketHash: hash, FirstMethod: in.Method, DeviceType: dev.typ, DeviceKey: dev.key, Lookup: lookup, Channel: channel, Locale: wish}
+	ask := codeAsk{Method: in.Method, Ticket: hash, Lookup: lookup, Lane: "open", Channel: channel, Purpose: "login", Locale: s.msg.locale(wish)}
 	ev.Reason = "unknown_identifier"
 	if a != nil {
 		ev.AccountID, ev.Reason = a.ID, ""
@@ -274,7 +278,7 @@ func (l *Login) firstCode(ctx context.Context, ev *Event, in LoginInput, dev *de
 		} else {
 			ev.Reason = "status_" + a.Status
 		}
-		if in.Locale == "" {
+		if wish == "" {
 			ask.Locale = s.msg.locale(a.Locale)
 		}
 	}

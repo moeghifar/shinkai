@@ -134,7 +134,7 @@ func (h *hasher) acquire(ctx context.Context, w who, mem int64) (*hashPlace, err
 	case <-p.ready:
 		return p, nil
 	case <-timer.C:
-		err = fail(CodeBusy, nil)
+		err = wait(CodeBusy, max(1, seconds(h.maxWait)))
 	case <-ctx.Done():
 		err = ctx.Err()
 	}

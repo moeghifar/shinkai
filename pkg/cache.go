@@ -82,9 +82,15 @@ func (w writes) PutSession(ctx context.Context, s NewSession) (SessionRow, error
 	return w.Store.PutSession(ctx, s)
 }
 
-func (w writes) EndSession(ctx context.Context, accessHash []byte) error {
-	defer w.note(accessHash)
-	return w.Store.EndSession(ctx, accessHash)
+func (w writes) EndSession(ctx context.Context, tokenHash []byte) (uuid.UUID, error) {
+	id, err := w.Store.EndSession(ctx, tokenHash)
+	w.note(tokenHash, id[:])
+	return id, err
+}
+
+func (w writes) RefreshSession(ctx context.Context, r SessionRefresh) (*SessionRow, error) {
+	defer w.note(r.AccountID[:])
+	return w.Store.RefreshSession(ctx, r)
 }
 
 func (w writes) EndSessions(ctx context.Context, id uuid.UUID) error {
@@ -159,6 +165,18 @@ func (r *reads) Factor(ctx context.Context, id uuid.UUID) (*Factor, error) {
 	return share(ctx, r, func(ctx context.Context) (*Factor, error) {
 		return r.Store.Factor(ctx, id)
 	}, "Factor", id[:])
+}
+
+func (r *reads) SessionByRefresh(ctx context.Context, refreshHash []byte) (*RefreshRow, error) {
+	return share(ctx, r, func(ctx context.Context) (*RefreshRow, error) {
+		return r.Store.SessionByRefresh(ctx, refreshHash)
+	}, "SessionByRefresh", refreshHash)
+}
+
+func (r *reads) Sessions(ctx context.Context, id uuid.UUID, web, mobile int, maxAge, idle time.Duration) ([]SessionView, error) {
+	return share(ctx, r, func(ctx context.Context) ([]SessionView, error) {
+		return r.Store.Sessions(ctx, id, web, mobile, maxAge, idle)
+	}, "Sessions", id[:])
 }
 
 func (r *reads) SessionByAccess(ctx context.Context, accessHash []byte, web, mobile int) (*SessionRow, error) {

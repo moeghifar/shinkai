@@ -9,7 +9,7 @@
 
 You say in one JSON file how people log in: password, code by message, PIN, authenticator app, in the order you want. The server then leads every app through it, one step at a time.
 
-> **Not ready for real users yet.** The login works, but refresh and logout come next, and nobody outside has tested it. Try it with made-up data.
+> **Not ready for real users yet.** Login, refresh and logout work, but a forgotten password and account control come next, and nobody outside has tested it. Try it with made-up data.
 
 This repository is the backend only. Sign-in pages, an example session and an admin console are in [Shinkai Web](https://github.com/moeghifar/shinkai-web).
 
@@ -30,13 +30,13 @@ sequenceDiagram
 
 **202 means "something is still missing", 200 means signed in.** The server alone knows the state, so no app can skip a step. Change the config, and the same app code follows the new steps.
 
-The whole API is six calls: start, step, send a code, set up an authenticator, list the login ways, and ask who is signed in.
+The whole API is nine calls: start, step, send a code, set up an authenticator, list the login ways, ask who is signed in, get new tokens, sign out, and sign out everywhere.
 
 ## What makes it different
 
 | | What Shinkai does |
 |---|---|
-| **The device signs every login call** | Each browser or phone has its own key and signs the whole request. A stolen login ticket is useless on another device, and a changed request is refused |
+| **The device signs every login call and every refresh** | Each browser or phone has its own key and signs the whole request. A stolen login ticket or refresh token is useless on another device, and a changed request is refused |
 | **Guessing hits a wall by default** | Every try is counted before it is checked. Waits grow, and after 100 wrong tries only you can unlock. A stranger's tries don't block a device you already use |
 | **Strangers can't learn who has an account** | Known and unknown addresses get the same answer, after the same minimum time |
 | **A stolen database says little** | Emails and phones are encrypted, password hashes too. Session tokens are stored only as hashes, codes by message not at all |
@@ -77,8 +77,8 @@ How it was measured, and what it does not say: [performance](.docs/performance.m
 | Authenticator app and recovery codes | works |
 | Checking who is signed in | works |
 | Create, find, verify and unlock accounts, reset PIN and MFA | works from Go; create, verify and unlock also from the command line |
-| Refresh and logout | next, see the [checklist](.docs/next-release.md) |
-| Forgotten password, account control | after that |
+| Staying signed in (refresh), logout, sign out everywhere | works |
+| Forgotten password, account control | next, see the [checklist](.docs/next-release.md) |
 | Passkey, Google and other OIDC providers, Bun | later |
 
 If your config asks for something that isn't built, Shinkai refuses to start. The tests and their results are in the [review](.docs/review.md#tests).
@@ -118,6 +118,8 @@ When it shows a secret, open the authenticator, create an account there with any
 go run ./examples/client -identifier budi@example.com -method email_otp
 ```
 
+After each login the client gets new tokens with a refresh, as an app does before the hour of its access token is over, and then signs out.
+
 The steps come from [examples/demo/shinkai.json](examples/demo/shinkai.json). Change it, run `docker compose restart shinkai`, and the same client follows the new steps.
 
 `docker compose down -v` removes everything again. For a sign-in page in the browser, see [Shinkai Web](https://github.com/moeghifar/shinkai-web).
@@ -150,7 +152,7 @@ Without settings you get email and password. Pass your JSON file through `shinka
 | [examples/xttp](examples/xttp/main.go) | all routes, and pages that need a session or a second step |
 | [examples/fiber](examples/fiber/main.go) | a plain Fiber app with your own paths |
 | [examples/direct](examples/direct/main.go) | a login from Go code, without HTTP |
-| [examples/client](examples/client/main.go) | a client that signs its calls like a mobile app |
+| [examples/client](examples/client/main.go) | a client that signs its calls like a mobile app, refreshes its tokens and signs out |
 
 To run the server examples, set `DB_DSN` and `SHINKAI_MASTER_KEY`, then run `go run . db up` and `go run . account create`, as below.
 
