@@ -92,7 +92,8 @@ We don't write our own encryption, OIDC checks or passkey checks.
 | Method | Counted per | Block |
 |---|---|---|
 | `identifier_password`, `email_otp`, `phone_otp` | identifier | after 10 wrong: 10 minutes, see the config; later 24 hours |
-| `mfa_authenticator`, `recovery_code` | account, each its own | after 5 wrong: 10 minutes, then 1 hour, then 24 hours |
+| `mfa_authenticator` | account | after 3 wrong: 10 seconds; the 9th ends the login; after 27: 24 hours. See [Wrong codes](../modules/login/pin-and-mfa.md#wrong-codes) |
+| `recovery_code` | account | after 5 wrong: 10 minutes, then 1 hour, then 24 hours |
 | `pin` | account | see [PIN](../modules/login/pin-and-mfa.md#pin) |
 | passkey, device lock, OIDC (not built yet) | only the IP | nothing to guess |
 
@@ -100,7 +101,7 @@ We don't write our own encryption, OIDC checks or passkey checks.
 
 - **Every try is counted before it is checked.** During a block, even the correct answer is refused (one exception: the first try of a code by message after a proven step, [Messages](../modules/messages/README.md)), and tries don't make it longer. That exception still counts its wrong tries, so they end at `lock_after` too.
 - **On a busy server, a block can come a little early.** A try that ends as `LOGIN-BUSY` was counted but never checked, so it is taken back. If a later try has already started the block, the block stays. So on an overloaded server it can come before the 10th checked password, but never after it.
-- **Hanging up doesn't help.** After too many wrong PINs, the login is ended and the notice is queued even if the client closes the connection.
+- **Hanging up doesn't help.** After too many wrong PINs or authenticator codes, the login is ended and the notice is queued even if the client closes the connection.
 - **A known device has its own count for every method**, in the same steps. So a stranger, or someone with your password, can't block your own phone. Known means: in `shinkai_devices`, used in the last 90 days. Each known device counts alone. `ResetPIN` and `ResetMFA` empty the list.
 - **Planned, not built yet:** a new password and a suspension will empty the list too, and signing a device out remotely will remove that device. A new password will also end the password block, but PIN and MFA blocks only if the change was confirmed by more than the old password. So a person who reacts to an attack isn't locked out by it.
 - **State `locked`:** when a block of 1 minute or more starts for unknown devices, `locked_until` and `lock_reason` of the account say so, and `OnEvent` reports `locked`. This is only for display: **no login and no session looks at it.** The block itself is in the counts above, only for that method and only for unknown devices.
@@ -111,7 +112,7 @@ We don't write our own encryption, OIDC checks or passkey checks.
 |---|---|
 | IP | 100 login requests a minute, all steps together, 10 of them asking for a code |
 | IP, only wrong first steps | 50 in 10 minutes; doesn't stop known devices |
-| IP and identifier, only first steps with a password | 3 a minute; doesn't stop known devices |
+| IP and identifier, only first steps with a password | 3 a minute; doesn't stop known devices. A right password for an active account gives its own request back, so right passwords never use the limit up. Wrong ones stay counted |
 | server | passwords and PINs hashed at once; who waits longer than 2 seconds gets `LOGIN-BUSY`. One IP can use at most a quarter of the places, at least one |
 
 A quarter of the hashing places is kept for known devices, at least one. With only one place (1 or 2 processors) everybody shares it. A quarter of the messages per minute is kept for codes to known devices and after a correct step. IPv6 counts per /64, and also per /48 with 10 times the limit. The limit for wrong ones doesn't stop known devices, so others in the same network can't block your phone that way. The 100 requests a minute count for everybody. At most 100,000 counters, 25,000 for each of the four kinds, so a flood of one kind can't push out another. When a kind is full, those used least often and longest ago go first. A very large flood from many networks can push out a quiet counter; the counts in PostgreSQL still hold then. The window slides and is approximate: in the worst case twice the limit fits into one span. A refused request isn't counted. Behind a proxy, `trusted_proxies` must be set: `X-Forwarded-For` is read from the right, and only trusted proxies are skipped.

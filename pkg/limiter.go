@@ -19,8 +19,28 @@ func newLimiter(s RateLimitSettings) *limiter {
 
 func (l *limiter) login(ip netip.Addr) int { return l.logins.take(ip, nil) }
 func (l *limiter) code(ip netip.Addr) int  { return l.codes.take(ip, nil) }
-func (l *limiter) pair(ip netip.Addr, identifier []byte) int {
-	return l.pairs.take(ip, identifier)
+func (l *limiter) pair(ip netip.Addr, identifier []byte) (int, []int64) {
+	if w := l.pairs.look(ip, identifier); w > 0 {
+		return w, nil
+	}
+	return l.pairs.add(ip, identifier, false)
+}
+func (l *limiter) unpair(ip netip.Addr, identifier []byte, hit []int64) {
+	l.pairs.each(ip, identifier, func(k rateKey, _ int64) int {
+		if len(hit) == 0 {
+			return 0
+		}
+		start := hit[0]
+		hit = hit[1:]
+		l.pairs.cache.ComputeIfPresent(k, func(h rateHits) (rateHits, otter.ComputeOp) {
+			if h.start != start || h.cur == 0 {
+				return h, otter.CancelOp
+			}
+			h.cur--
+			return h, otter.WriteOp
+		})
+		return 0
+	})
 }
 func (l *limiter) blocked(ip netip.Addr) int { return l.failures.look(ip, nil) }
 func (l *limiter) failed(ip netip.Addr)      { l.failures.add(ip, nil, true) }
@@ -114,11 +134,13 @@ func (c *rateCounter) take(ip netip.Addr, id []byte) int {
 	if w := c.look(ip, id); w > 0 {
 		return w
 	}
-	return c.add(ip, id, false)
+	w, _ := c.add(ip, id, false)
+	return w
 }
 
-func (c *rateCounter) add(ip netip.Addr, id []byte, always bool) int {
-	return c.each(ip, id, func(k rateKey, max int64) (wait int) {
+func (c *rateCounter) add(ip netip.Addr, id []byte, always bool) (int, []int64) {
+	var starts []int64
+	w := c.each(ip, id, func(k rateKey, max int64) (wait int) {
 		c.cache.Compute(k, func(h rateHits, found bool) (rateHits, otter.ComputeOp) {
 			now := c.now()
 			if !found {
@@ -131,8 +153,10 @@ func (c *rateCounter) add(ip netip.Addr, id []byte, always bool) int {
 				}
 			}
 			h.cur++
+			starts = append(starts, h.start)
 			return h, otter.WriteOp
 		})
 		return wait
 	})
+	return w, starts
 }

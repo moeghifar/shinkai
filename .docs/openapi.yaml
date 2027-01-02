@@ -469,7 +469,7 @@ paths:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
         "401":
-          description: '`LOGIN-EXPIRED` or `PIN-LOCKED`: start again. `LOGIN-CODE-INVALID`, `PIN-INVALID`, `MFA-INVALID`: wrong, and the ticket stays.'
+          description: '`LOGIN-EXPIRED`, `PIN-LOCKED` or `MFA-LOCKED`: start again. `LOGIN-CODE-INVALID`, `PIN-INVALID`, `MFA-INVALID`: wrong, and the ticket stays. `PIN-INVALID` and `MFA-INVALID` have `meta.retry_after` when this wrong try started a wait.'
           content:
             application/vnd.api+json:
               schema:
@@ -477,6 +477,11 @@ paths:
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
+            Retry-After:
+              description: Seconds to wait before the next try. Only when this wrong PIN or MFA code started a wait.
+              schema:
+                type: integer
+                minimum: 1
   /login/setup:
     post:
       operationId: loginSetup
@@ -1161,6 +1166,7 @@ components:
       - PIN-VALIDATION
       - MFA-INVALID
       - MFA-RATE-LIMITED
+      - MFA-LOCKED
       - MFA-REQUIRED
       - SESSION-INVALID
       - SESSION-FAILED

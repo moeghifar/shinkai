@@ -120,8 +120,9 @@ It shows every block. The values are examples, not all of them defaults: those a
       "period": "30s",
       "skew_steps": { "back": 1, "ahead": 0 },
       "throttle": {
-        "tries_per_delay": 5,
-        "delays": ["10m", "1h"],
+        "tries_per_delay": 3,
+        "delays": ["10s", "10s"],
+        "new_logins": 2,
         "final": { "action": "wait", "wait": "24h" },
         "reset_after": "168h"
       }
@@ -319,10 +320,11 @@ It shows every block. The values are examples, not all of them defaults: those a
 |---|---|---|---|---|---|
 | `identifier_password` | `10` | 5 times `10m` | wait `24h` | `720h` | `100` |
 | `email_otp`, `phone_otp` | `10` | `10m`, `1h` | wait `24h` | `168h` | `100` |
-| `mfa_authenticator`, `recovery_codes` | `5` | `10m`, `1h` | wait `24h` | `168h` | `100` |
+| `mfa_authenticator`, with `new_logins` `2` | `3` | `10s`, `10s` | wait `24h` | `168h` | `100` |
+| `recovery_codes` | `5` | `10m`, `1h` | wait `24h` | `168h` | `100` |
 | `pin`, with `new_logins` `2` | `1` | `1s`, `2m`, `5m` | wait `24h` | `24h` | `100` |
 
-Ranges: `tries_per_delay` 1 to 100 (PIN: only 1), 1 to 20 `delays` of 1 second to 30 days, `final.wait` 1 minute to 30 days, `reset_after` 1 minute to 365 days, `new_logins` 0 to 10 (other methods: only 0), `lock_after` 0 or more.
+Ranges: `tries_per_delay` 1 to 100 (PIN: only 1), 1 to 20 `delays` of 1 second to 30 days, `final.wait` 1 minute to 30 days, `reset_after` 1 minute to 365 days, `new_logins` 0 to 10 for `pin` and `mfa_authenticator` (other methods: only 0), `lock_after` 0 or more.
 
 **Requests per IP**, written as number/time. The number is 1 to 100,000, the time 1 second to 24 hours. What they count is in [Limits](security.md#limits).
 
@@ -391,7 +393,7 @@ One rule for wrong tries, the same for every method:
 | `final` | when the list is used up. `wait`: this time, again and again. `lock`: until your app calls `Unlock` |
 | `reset_after` | the count starts at zero after this long without a try. It can't be shorter than the longest wait |
 | `lock_after` | after this many wrong tries in a row the method is locked until your app calls `Unlock`, whatever `final` says. Default 100 (NIST SP 800-63B). 0: never |
-| `new_logins` | PIN only: how often a new login gives another round before `final`, see [PIN](../modules/login/pin-and-mfa.md#pin) |
+| `new_logins` | PIN and authenticator only: the last wrong try of a round ends the login, and this is how often a new login gives another round before `final`. See [PIN](../modules/login/pin-and-mfa.md#pin) and [Wrong codes](../modules/login/pin-and-mfa.md#wrong-codes). A config that sets the `throttle` of the authenticator without `new_logins` gets the default `2` |
 
 This example: wrong try 10 waits 10 minutes, 20 waits 1 hour, 30, 40 and so on wait 24 hours, and try 100 locks the method.
 

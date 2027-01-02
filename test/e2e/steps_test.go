@@ -370,24 +370,71 @@ func testMFA(t *testing.T) {
 		w.inbox.notice(c, p.email, "A recovery code was used")
 		c.proved("2 logins × 20 at once: %s; later 401; lower case with spaces 200; mail recovery_code_used", text)
 	})
-	check(t, "5 wrong authenticator codes block it, the recovery code has its own count", "login 4", func(c *C) {
-		s := d.serve(c.T, `{"mfa":{"mode":"required"},"methods":{"mfa_authenticator":{"throttle":{"tries_per_delay":5}}}}`)
+	check(t, "the ladder: 3 wrong authenticator codes wait, the 9th ends the login, the 27th waits 24 hours", "login 4", func(c *C) {
+		// 3 seconds, so that the right code arrives during the wait on a slow machine too
+		s := d.serve(c.T, `{"mfa":{"mode":"required"},"methods":{"mfa_authenticator":{"throttle":{"tries_per_delay":3,"delays":["3s","3s"]}}}}`)
 		p := d.create(c)
 		a := newApp(c, s, "mobile")
 		a.enrol(p, a.password(p))
-		b := newApp(c, s, "mobile")
-		c.next("password", b.password(p), "verify", last...)
-		bad := wrong(p.app.at(time.Now().Unix() / 30))
-		_, _, text := good(parallel(40, func(int) *answer { x := *b; return x.step("mfa_authenticator", bad) }))
-		if !strings.Contains(text, "5× 401 MFA-INVALID") {
-			c.Errorf("%s", text)
+		right := func() string { return secret(p.app.at(time.Now().Unix() / 30)) } // never checked here, so not used up
+		bad := func() string { return wrong(p.app.at(time.Now().Unix() / 30)) }
+		n, text := 0, ""
+		for range 3 {
+			b := newApp(c, s, "web")
+			c.next("password", b.password(p), "verify", last...)
+			for round := range 3 {
+				if n == 0 {
+					n = 3
+					if _, _, text = good(parallel(40, func(int) *answer { x := *b; return x.step("mfa_authenticator", bad()) })); text != "37× 429 MFA-RATE-LIMITED, 3× 401 MFA-INVALID" {
+						c.Errorf("40 at once: %s", text)
+					}
+				} else {
+					for i := range 3 {
+						n++
+						what := fmt.Sprintf("wrong code %d", n)
+						if round == 2 && i == 2 {
+							c.want(what, b.step("mfa_authenticator", bad()), 401, "MFA-LOCKED")
+							c.want("the ended login", b.step("mfa_authenticator", right()), 401, "LOGIN-EXPIRED")
+							break
+						}
+						if r := c.want(what, b.step("mfa_authenticator", bad()), 401, "MFA-INVALID"); i < 2 && r.retry() != 0 || i == 2 && r.retry() != 3 {
+							c.Errorf("%s: retry_after %d", what, r.retry())
+						}
+					}
+				}
+				if round == 2 {
+					break
+				}
+				if r := c.want("the right code during the wait", b.step("mfa_authenticator", right()), 429, "MFA-RATE-LIMITED"); r.retry() < 1 || r.retry() > 3 {
+					c.Errorf("after %d: wait %d s, want 1 to 3", n, r.retry())
+				}
+				if n == 3 {
+					x := newApp(c, s, "web")
+					c.next("password", x.password(p), "verify", last...)
+					c.want("a wrong recovery code", x.step("recovery_code", "AAAAA-AAAAA-AAAAA-AAAAA-AAAAAA"), 401, "MFA-INVALID")
+					x.signedIn(d, p, x.step("recovery_code", p.recovery[0]), 2, "identifier_password", "recovery_code")
+				}
+				time.Sleep(3050 * time.Millisecond)
+				for _, m := range w.inbox.all(p.email, false) {
+					if n == 6 && strings.Contains(m.subject, "could not finish a login") {
+						c.Errorf("a notice before the login ended")
+					}
+				}
+			}
 		}
-		r := c.want("the right code", b.step("mfa_authenticator", p.app.code()), 429, "MFA-RATE-LIMITED")
-		b.signedIn(d, p, b.step("recovery_code", p.recovery[0]), 2, "identifier_password", "recovery_code")
+		b := newApp(c, s, "web")
+		c.next("password", b.password(p), "verify", last...)
+		r := c.want("the right code after 27 wrong", b.step("mfa_authenticator", right()), 429, "MFA-RATE-LIMITED")
+		if r.retry() < 86000 || r.retry() > 86400 {
+			c.Errorf("wait %d s, want 24 hours", r.retry())
+		}
+		if tries := d.one(c, `SELECT max(tries) FROM shinkai_attempts WHERE kind='mfa_authenticator'`); tries != 27 {
+			c.Errorf("%d tries in the database", tries)
+		}
 		w.inbox.notice(c, p.email, "could not finish a login")
 		c.next("known device", a.password(p), "verify", last...)
 		a.signedIn(d, p, a.step("mfa_authenticator", p.app.code()), 2, "identifier_password", "mfa_authenticator")
-		c.proved("40 at once: %s; then the right code 429 for %d s; recovery code 200; known device 200; mail step_blocked", text, r.retry())
+		c.proved("40 at once: %s; 3rd and 6th of a login 401 with retry_after, the right code 429; recovery code 200 during the wait; 9th, 18th, 27th 401 MFA-LOCKED, then 429 for %d s; a new login doesn't clear the count; known device 200; mail step_blocked only for an ended login", text, r.retry())
 	})
 
 	// ---- time for existing users

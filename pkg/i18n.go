@@ -25,6 +25,7 @@ var errorTitles = map[string]map[string]string{
 		CodePINValidation:   "PIN ini tidak bisa digunakan",
 		CodeMFAInvalid:      "Verifikasi langkah kedua salah",
 		CodeMFARateLimited:  "Terlalu banyak percobaan, silakan tunggu",
+		CodeMFALocked:       "Terlalu banyak kode yang salah, silakan login lagi",
 		CodeMFARequired:     "Silakan konfirmasi dengan langkah kedua",
 		CodeSessionInvalid:  "Anda belum login",
 		CodeSessionFailed:   "Sesi tidak dapat diperiksa",

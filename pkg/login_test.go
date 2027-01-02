@@ -624,6 +624,217 @@ func TestCorrectTryShowsNoBlock(t *testing.T) {
 	}
 }
 
+func (r *rig) tries(kind string) (n int) {
+	r.t.Helper()
+	if err := r.db.QueryRow(context.Background(), `SELECT coalesce(sum(tries), 0) FROM shinkai_attempts WHERE kind = $1`, kind).Scan(&n); err != nil {
+		r.t.Fatal(err)
+	}
+	return n
+}
+
+// A right password gives back its own try and clears nothing: not for its address, not for a known device, and a suspended account keeps the try.
+func TestRightPasswordKeepsTheCount(t *testing.T) {
+	r := newRig(t, `{}`)
+	r.account("ani@example.com")
+	stop := r.account("stop@example.com")
+	if _, err := r.db.Exec(context.Background(), `UPDATE shinkai_accounts SET status='suspended' WHERE id=$1`, stop); err != nil {
+		t.Fatal(err)
+	}
+	wrong := func(d *device.Device, address string) {
+		t.Helper()
+		_, err := r.start(d, "identifier_password", address, "salah salah salah")
+		want(t, err, shinkai.CodeInvalid)
+	}
+	is := func(what string, open, known int) {
+		t.Helper()
+		if a, b := r.tries("identifier_password"), r.tries("device:identifier_password"); a != open || b != known {
+			t.Fatalf("%s: %d and %d tries, want %d and %d", what, a, b, open, known)
+		}
+	}
+	for _, address := range []string{"ani@example.com", "stop@example.com"} {
+		wrong(newDevice(), address)
+		wrong(newDevice(), address)
+	}
+	d := newDevice()
+	for range 3 {
+		r.signedIn2(r.start(d, "identifier_password", "ani@example.com", goodPassword))
+		r.signedIn2(r.start(newDevice(), "identifier_password", "ani@example.com", goodPassword))
+	}
+	is("right passwords", 4, 0)
+	_, err := r.start(newDevice(), "identifier_password", "stop@example.com", goodPassword)
+	want(t, err, shinkai.CodeInvalid)
+	is("right for a suspended account", 5, 0)
+	wrong(d, "ani@example.com")
+	wrong(d, "ani@example.com")
+	r.signedIn2(r.start(newDevice(), "identifier_password", "ani@example.com", goodPassword))
+	is("the known device counts alone", 5, 2)
+}
+
+// 3 wrong codes: 10 s. 3 rounds: the login ends. 3 logins: 24 hours, then after every 3 wrong codes.
+func TestAuthenticatorTries(t *testing.T) {
+	r := newRig(t, `{"login":{"options":[{"steps":["identifier_password"],"mfa":"required"}]},"methods":{"email_otp":{},"mfa_authenticator":{},"recovery_codes":{}},`+mail+`}`)
+	r.account("budi@example.com")
+	ctx := context.Background()
+	first := func(d *device.Device) shinkai.Secret {
+		t.Helper()
+		res, err := r.start(d, "identifier_password", "budi@example.com", goodPassword)
+		return r.missing(res, err, "verify", "mfa_authenticator", "recovery_code")
+	}
+	known := newDevice()
+	res, err := r.start(known, "identifier_password", "budi@example.com", goodPassword)
+	tk := r.missing(res, err, "verify", "email_otp")
+	if _, err := r.sk.Login.Challenge(ctx, r.call(known, "challenge", map[string]string{"ticket": string(tk), "method": "email_otp"})); err != nil {
+		t.Fatal(err)
+	}
+	res, err = r.step(known, tk, "email_otp", string(r.mail.wait(t, "budi@example.com", "confirm", 0).Code))
+	tk = r.missing(res, err, "setup", "mfa_authenticator")
+	set, err := r.sk.Login.Setup(ctx, r.call(known, "setup", map[string]string{"ticket": string(tk), "method": "mfa_authenticator"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = r.step(known, tk, "mfa_authenticator", totp(string(set.Secret), time.Now()))
+	recovery := r.signedIn(res, err, 2, "identifier_password", "email_otp", "mfa_authenticator").RecoveryCodes
+
+	right := func() string {
+		if _, err := r.db.Exec(ctx, `UPDATE shinkai_factors SET counter = 0`); err != nil {
+			t.Fatal(err) // a code works once: let the test use the one of this half minute again
+		}
+		return totp(string(set.Secret), time.Now())
+	}
+	bad := func() string {
+		now := time.Now()
+		for i := 0; ; i++ {
+			if c := fmt.Sprintf("%06d", i); c != totp(string(set.Secret), now) && c != totp(string(set.Secret), now.Add(-30*time.Second)) && c != totp(string(set.Secret), now.Add(30*time.Second)) {
+				return c
+			}
+		}
+	}
+	skip := func(kind string) {
+		if _, err := r.db.Exec(ctx, `UPDATE shinkai_attempts SET banned_until = now() - interval '1 second' WHERE kind = $1`, kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retry := func(err error) int { n, _ := xerr.Flatten(err)[0].Meta["retry_after"].(int); return n }
+	notices := func() (n int) {
+		r.mail.mu.Lock()
+		defer r.mail.mu.Unlock()
+		for _, m := range r.mail.mail {
+			if m.Purpose == "step_blocked" {
+				n++
+			}
+		}
+		return n
+	}
+
+	d := newDevice()
+	tk = first(d)
+	for n := 1; n <= 33; n++ {
+		if tk == "" {
+			tk = first(d) // the right password clears nothing of the authenticator
+		}
+		if n == 10 { // 40 at once: 3 are checked
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			got := map[string]int{}
+			for range 40 {
+				wg.Go(func() {
+					_, err := r.step(d, tk, "mfa_authenticator", bad())
+					mu.Lock()
+					got[xerr.CodeOf(err)]++
+					mu.Unlock()
+				})
+			}
+			wg.Wait()
+			if got[shinkai.CodeMFAInvalid] != 3 || got[shinkai.CodeMFARateLimited] != 37 || r.tries("mfa_authenticator") != 12 {
+				t.Fatal("40 at once:", got, r.tries("mfa_authenticator"))
+			}
+			skip("mfa_authenticator")
+			n = 12
+			continue
+		}
+		_, err := r.step(d, tk, "mfa_authenticator", bad())
+		switch {
+		case n%9 == 0 || n > 27 && n%3 == 0:
+			want(t, err, shinkai.CodeMFALocked)
+			if n == 9 {
+				r.mail.wait(t, "budi@example.com", "step_blocked", 0)
+			}
+			_, err = r.step(d, tk, "mfa_authenticator", right())
+			want(t, err, shinkai.CodeExpired)
+			tk = ""
+			if n < 27 {
+				break // the next login goes on at once
+			}
+			_, err = r.step(d, first(d), "mfa_authenticator", right())
+			if want(t, err, shinkai.CodeMFARateLimited); retry(err) < 86000 {
+				t.Fatal(n, "no 24 hours:", retry(err))
+			}
+			skip("mfa_authenticator")
+		case n%3 == 0:
+			if want(t, err, shinkai.CodeMFAInvalid); retry(err) != 10 {
+				t.Fatal(n, "retry_after:", retry(err))
+			}
+			_, err = r.step(d, tk, "mfa_authenticator", right())
+			if want(t, err, shinkai.CodeMFARateLimited); retry(err) < 1 || retry(err) > 10 {
+				t.Fatal(n, "wait:", retry(err))
+			}
+			if n == 3 { // the recovery code has its own count and works during the wait; the authenticator count stays
+				_, err = r.step(d, tk, "recovery_code", "AAAA-AAAA-AAAA")
+				if want(t, err, shinkai.CodeMFAInvalid); retry(err) != 0 {
+					t.Fatal("retry_after without a wait")
+				}
+				other := newDevice() // this device is known afterwards
+				res, err := r.step(other, first(other), "recovery_code", string(recovery[0]))
+				r.signedIn(res, err, 2, "identifier_password", "recovery_code")
+			}
+			if n == 6 && notices() != 0 {
+				t.Fatal("a notice for 10 seconds")
+			}
+			skip("mfa_authenticator")
+		default:
+			if want(t, err, shinkai.CodeMFAInvalid); retry(err) != 0 {
+				t.Fatal(n, "retry_after without a wait:", retry(err))
+			}
+		}
+		if got := r.tries("mfa_authenticator"); got != n {
+			t.Fatal("tries:", got, "want", n)
+		}
+	}
+
+	// The known device has its own count.
+	tk = first(known)
+	res, err = r.step(known, tk, "mfa_authenticator", right())
+	r.signedIn(res, err, 2, "identifier_password", "mfa_authenticator")
+	tk = first(known)
+	for range 2 {
+		_, err = r.step(known, tk, "mfa_authenticator", bad())
+		want(t, err, shinkai.CodeMFAInvalid)
+	}
+	if a, b := r.tries("mfa_authenticator"), r.tries("device:mfa_authenticator"); a != 33 || b != 2 {
+		t.Fatal("tries:", a, b)
+	}
+
+	// Wrong recovery codes wait, and never end the login.
+	tk = first(d)
+	for n := 1; n <= 15; n++ {
+		_, err = r.step(d, tk, "recovery_code", "AAAA-AAAA-AAAA")
+		if want(t, err, shinkai.CodeMFAInvalid); n%5 == 0 {
+			if retry(err) < 600 {
+				t.Fatal(n, "recovery code: retry_after", retry(err))
+			}
+			_, err = r.step(d, tk, "recovery_code", string(recovery[1]))
+			want(t, err, shinkai.CodeMFARateLimited)
+			skip("recovery_code")
+		}
+	}
+	skip("mfa_authenticator")
+	res, err = r.step(d, tk, "mfa_authenticator", right())
+	r.signedIn(res, err, 2, "identifier_password", "mfa_authenticator")
+	if a, b, c := r.tries("mfa_authenticator"), r.tries("device:mfa_authenticator"), r.tries("recovery_code"); a != 0 || b != 2 || c != 15 {
+		t.Fatal("after a complete login:", a, b, c)
+	}
+}
+
 // A correct password must not count as wrong when the login is refused after it.
 func TestRefusedLoginKeepsNoTry(t *testing.T) {
 	r := newRig(t, `{"methods":{"mfa_authenticator":{},"recovery_codes":{}},"mfa":{"methods":["mfa_authenticator"]}}`)

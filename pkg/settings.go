@@ -102,7 +102,7 @@ type HashSettings struct {
 type Throttle struct {
 	TriesPerDelay int        `json:"tries_per_delay,omitempty"` // PIN: always 1
 	Delays        []Duration `json:"delays"`
-	NewLogins     int        `json:"new_logins,omitempty"` // PIN only
+	NewLogins     int        `json:"new_logins,omitempty"` // PIN and authenticator: rounds of delays over new logins
 	Final         Final      `json:"final"`
 	ResetAfter    Duration   `json:"reset_after"`
 	LockAfter     int        `json:"lock_after"` // wrong tries in a row until the method is locked. 0 = never
@@ -344,8 +344,9 @@ func allDefaults() *Settings {
 	pin := wrongTries(1, 24*h, 1*s, 2*m, 5*m)
 	pin.NewLogins = 2
 	app := &AuthenticatorSettings{Kind: "totp", Algorithms: []string{"sha1", "sha256", "sha512"}, Default: "sha1",
-		Digits: 6, Period: 30 * s, Throttle: wrongTries(5, 168*h, 10*m, 1*h)}
+		Digits: 6, Period: 30 * s, Throttle: wrongTries(3, 168*h, 10*s, 10*s)}
 	app.SkewSteps.Back = 1
+	app.Throttle.NewLogins = 2
 	return &Settings{
 		ServiceName: "Shinkai",
 		Identity: IdentitySettings{
@@ -515,8 +516,11 @@ func (s *Settings) numbers() []settingRange {
 	for _, p := range s.throttles() {
 		at := p.path + ".throttle."
 		tries, news := 100, 0
-		if p.path == "methods.pin" {
+		switch p.path {
+		case "methods.pin":
 			tries, news = 1, 10
+		case "methods.mfa_authenticator":
+			news = 10
 		}
 		add(settingRange{at + "tries_per_delay", p.TriesPerDelay, 1, tries}, settingRange{at + "new_logins", p.NewLogins, 0, news},
 			settingRange{at + "reset_after", p.ResetAfter, min, 365 * day})

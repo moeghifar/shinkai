@@ -131,23 +131,37 @@ func (l *Login) pin(ctx context.Context, ev *Event, t *ticket) (*proof, error) {
 		return &proof{method: MethodPIN, try: &taken{c, try.Tries}}, nil
 	}
 	ev.Reason = "wrong_pin"
+	return nil, l.wrong(ctx, ev, t, c, try, CodePINInvalid, CodePINLocked)
+}
+
+func (l *Login) wrong(ctx context.Context, ev *Event, t *ticket, c counter, try Counted, invalid, locked string) error {
+	s, m := l.s, t.body.Method
 	s.lock(ctx, c, t.acc, try)
-	round := len(s.set.Methods.PIN.Throttle.Delays) + 1
-	if try.Tries%round != 0 && try.Tries <= len(c.rule.Delays) {
-		return nil, fail(CodePINInvalid, nil)
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
-	defer cancel()
-	if err := s.store.Tx(ctx, func(tx Store) error {
-		if _, err := tx.DeleteLogin(ctx, t.row.TicketHash); err != nil {
+	per := c.rule.TriesPerDelay
+	round := per * (len(s.set.throttle(m).Delays) + 1)
+	end := endsLogin(m) && (try.Forever || try.Tries%round == 0 || try.Tries%per == 0 && try.Tries > per*len(c.rule.Delays))
+	if end || !endsLogin(m) && (try.BlockedFor > 0 || try.Forever) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+		defer cancel()
+		if err := s.store.Tx(ctx, func(tx Store) error {
+			if end {
+				if _, err := tx.DeleteLogin(ctx, t.row.TicketHash); err != nil {
+					return err
+				}
+			}
+			return s.msg.notice(ctx, tx, ev, t.acc, "step_blocked", m)
+		}); err != nil {
 			return err
 		}
-		return s.msg.notice(ctx, tx, ev, t.acc, "step_blocked", MethodPIN)
-	}); err != nil {
-		return nil, err
+		s.msg.wake()
 	}
-	s.msg.wake()
-	return nil, fail(CodePINLocked, nil)
+	switch {
+	case end:
+		return fail(locked, nil)
+	case len(t.row.Done) == 0:
+		return fail(invalid, nil)
+	}
+	return wait(invalid, seconds(try.BlockedFor))
 }
 
 func (l *Login) newPIN(ctx context.Context, ev *Event, t *ticket) (*proof, error) {
@@ -190,16 +204,7 @@ func (l *Login) second(ctx context.Context, ev *Event, t *ticket, check func() (
 		return &taken{c, try.Tries}, nil
 	}
 	ev.Reason = "wrong_code"
-	s.lock(ctx, c, t.acc, try)
-	if try.BlockedFor > 0 || try.Forever {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
-		defer cancel()
-		if err := s.store.Tx(ctx, func(tx Store) error { return s.msg.notice(ctx, tx, ev, t.acc, "step_blocked", t.body.Method) }); err != nil {
-			return nil, err
-		}
-		s.msg.wake()
-	}
-	return nil, fail(CodeMFAInvalid, nil)
+	return nil, l.wrong(ctx, ev, t, c, try, CodeMFAInvalid, CodeMFALocked)
 }
 
 func factorOwner(f *Factor) string { return f.AccountID.String() + "/" + f.ID.String() }

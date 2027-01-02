@@ -49,6 +49,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - Choose a PIN at the first login: `POST /v1/login/step` [v]
 - Easy PINs are refused (123456, birthday, part of the phone number) [v]
 - Wrong PINs end the login, then block the PIN for a day [v]
+- A wrong PIN that starts a wait says how long (`retry_after`) [v]
 - Change the PIN while signed in [ ]
 - Ask for the PIN again inside your app [ ]
 
@@ -56,6 +57,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 - Authenticator app as the second step [v]
 - Add the authenticator app during login: `POST /v1/login/setup` [v]
 - Recovery codes, each works once [v]
+- Wrong authenticator codes: 3, then 10 seconds; the 9th ends the login; after 27 a day of waiting [v]
 - MFA off or required, also per login way [v]
 - MFA optional [~] who has it must use it, but nobody can add it by choice yet
 - Code by email or phone before a PIN or MFA is added [v]
@@ -121,6 +123,7 @@ Marks: `[v]` built and tested, `[~]` partly built (what is missing stands behind
 
 ## Feature Protection against attacks
 - Growing block after wrong passwords and codes [v]
+- Right passwords never use up a limit; wrong ones stay counted [v]
 - Lock after 100 wrong tries in a row (`lock_after`) [v]
 - Strangers can't lock you out of a device you used before [v]
 - Limits per IP address for logins and codes [v]
