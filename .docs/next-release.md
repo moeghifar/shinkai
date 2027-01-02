@@ -46,7 +46,8 @@ Done when: a person stays signed in for 7 days, can sign out for real, and a sto
 
 Before anybody uses Shinkai for real people. This is more than the next release.
 
-- [ ] Everything above, forgotten password, account control (suspend, close, set a password), and updates of the tables
+- [ ] Everything above, forgotten password, account control (suspend, close, set a password)
+- [x] [Updates of the tables](architecture/database.md#updating-the-tables)
 - [ ] Chrome, Firefox and Safari; an Android and an iOS app; a real proxy; a real mail and SMS provider
 - [ ] A backup restored once with the master key from another place; the master key changed once
 - [ ] Sessions cleaned up when they end

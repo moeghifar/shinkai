@@ -124,7 +124,7 @@ pkg/                       package shinkai: the only import
   identity.go  protect.go  login fields; keys and encryption
   http.go  http_guard.go   Mount, Fiber handlers, RequireSession
   cache.go                 equal reads share one query; the session cache
-  store.go  store_pgx.go  migrate.go  shinkai_bootstrap.sql
+  store.go  store_pgx.go  migrate.go  shinkai_bootstrap.sql  updates/
 examples/                  xttp, fiber, direct, command line client
 test/                      the running service: every flow, load, many accounts, attacks
 ```
