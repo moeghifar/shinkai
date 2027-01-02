@@ -1,11 +1,11 @@
--- shinkai_bootstrap.sql: the full Shinkai schema for a new install. Needs PostgreSQL 18.
--- Run it once; shinkai.Migrate does that for you. Design: architecture/database.md
+-- shinkai_bootstrap.sql: the full Shinkai schema for a new install, always at the newest version. Needs PostgreSQL 18.
+-- Run it once; shinkai.Migrate does that for you, and updates an older install. Design: architecture/database.md
 
 CREATE TABLE shinkai_migrations (                 -- which versions of this schema are installed
     version    integer     PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO shinkai_migrations (version) VALUES (1);
+INSERT INTO shinkai_migrations (version) VALUES (2);
 
 CREATE TABLE shinkai_keys (
     id         bigint      PRIMARY KEY CHECK (id > 0),
@@ -85,6 +85,8 @@ CREATE TABLE shinkai_sessions (
     methods               text[]      NOT NULL,      -- how this person logged in, such as {identifier_password,pin}
     mfa_proved_at         timestamptz,               -- AAL2 counts from here
     email_proved_at       timestamptz,               -- last correct email code in this session
+    user_agent            text        CHECK (char_length(user_agent) <= 200), -- for the list of devices; not used yet
+    last_ip_hash          bytea       CHECK (octet_length(last_ip_hash) = 32), -- HMAC of the last IP address, never the address; not used yet
     PRIMARY KEY (account_id, device_type, slot)
 );
 

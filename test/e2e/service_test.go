@@ -385,14 +385,33 @@ func testService(t *testing.T) {
 		if out := x.refused(c, ""); out == "" {
 			c.Errorf("the service started without tables")
 		}
+		status := func(want string) {
+			if out, err := x.cli("", "db", "status"); err != nil || !strings.Contains(out, want) {
+				c.Errorf("db status: want %q, got %v %s", want, err, out)
+			}
+		}
+		status("would install")
 		parallel(3, func(int) *answer {
 			if out, err := x.cli("", "db", "up"); err != nil {
 				c.Errorf("db up: %v %s", err, out)
 			}
 			return &answer{}
 		})
-		x.serve(c.T, "")
-		c.proved("without tables refused; 3× db up at once, then the service starts")
+		status("nothing to do")
+		x.serve(c.T, "").stop(syscall.SIGTERM)
+		x.arrange(c, `UPDATE shinkai_migrations SET version = version - 1`)
+		status("would apply the updates")
+		if out := x.refused(c, ""); !strings.Contains(out, "shinkai db up") {
+			c.Errorf("older tables: the service must refuse and name the command, got %s", out)
+		}
+		x.arrange(c, `UPDATE shinkai_migrations SET version = version + 2`)
+		if out := x.refused(c, ""); !strings.Contains(out, "update the program") {
+			c.Errorf("newer tables: the service must refuse, got %s", out)
+		}
+		if out, err := x.cli("", "db", "up"); err == nil {
+			c.Errorf("db up on newer tables must fail, got %s", out)
+		}
+		c.proved("without tables, with older and with newer tables refused; 3× db up at once, then the service starts; db status says what db up would do")
 	})
 }
 

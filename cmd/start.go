@@ -42,6 +42,10 @@ func start(ctx context.Context, conf config.Config, w io.Writer) (*shinkai.Shink
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := checkTables(ctx, pool); err != nil {
+		pool.Close()
+		return nil, nil, nil, err
+	}
 	sk, err := shinkai.New(ctx, shinkai.Config{
 		Store:             shinkai.PGX(pool),
 		MasterKey:         master,
@@ -54,6 +58,20 @@ func start(ctx context.Context, conf config.Config, w io.Writer) (*shinkai.Shink
 		return nil, nil, nil, err
 	}
 	return sk, set, pool, nil
+}
+
+func checkTables(ctx context.Context, pool *pgxpool.Pool) error {
+	installed, known, err := shinkai.SchemaVersions(ctx, pool)
+	if err != nil {
+		return err
+	}
+	if installed == 0 {
+		return errors.New("the database has no tables: run `shinkai db up` first")
+	}
+	if installed < known {
+		return fmt.Errorf("the tables have version %d, this program needs version %d: run `shinkai db up` first", installed, known)
+	}
+	return tablesNewer(installed, known)
 }
 
 func initLog(w io.Writer, conf config.Config, file shinkai.LogSettings) error {

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -147,11 +148,27 @@ func near(got, want time.Duration) bool { return got <= want && got > want-5*tim
 func TestMigrate(t *testing.T) {
 	pool := storePool(t, 20, nil)
 	e := storeEnv{t, PGX(pool), pool}
+	e.is(e.race(8, func(int) (bool, error) {
+		c := pool.Config()
+		c.MaxConns = 1
+		one, err := pgxpool.NewWithConfig(t.Context(), c)
+		if err != nil {
+			return false, err
+		}
+		defer one.Close()
+		if v, _, err := SchemaVersions(t.Context(), one); err != nil || v != 0 {
+			return false, err
+		}
+		return true, Migrate(t.Context(), one)
+	}), 8)
 	e.is(e.race(20, func(int) (bool, error) { return true, Migrate(t.Context(), pool) }), 20)
 	e.ok(Migrate(t.Context(), pool))
 	e.is(scanOne[int](e, `SELECT count(*) FROM shinkai_migrations`), 1)
-	e.sql(`INSERT INTO shinkai_migrations (version) VALUES (2)`)
-	if err := Migrate(t.Context(), pool); err == nil || !strings.Contains(err.Error(), "version 2") {
+	installed, known, err := SchemaVersions(t.Context(), pool)
+	e.ok(err)
+	e.is(installed, known)
+	e.sql(`INSERT INTO shinkai_migrations (version) VALUES ($1)`, known+1)
+	if err := Migrate(t.Context(), pool); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("version %d", known+1)) {
 		t.Fatal("a newer database must be refused:", err)
 	}
 	e.sql(`DELETE FROM shinkai_migrations`)
@@ -162,6 +179,123 @@ func TestMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.ok(checkServer(180000))
+}
+
+// schemaDump lists everything in the schema of the pool: tables, columns in order, types, defaults, constraints,
+// indexes, triggers, functions and own types. Two equal lists mean two equal schemas.
+func schemaDump(e storeEnv) string {
+	e.Helper()
+	rows, err := e.pool.Query(e.Context(), `
+WITH ns AS (SELECT current_schema()::regnamespace::oid AS oid)
+SELECT line FROM (
+    SELECT format('relation %s kind=%s persistence=%s options=%s', c.relname, c.relkind, c.relpersistence, c.reloptions) AS line
+    FROM pg_class c, ns WHERE c.relnamespace = ns.oid
+    UNION ALL
+    SELECT format('column %s #%s %s %s notnull=%s default=%s identity=%s generated=%s collation=%s', c.relname,
+        row_number() OVER (PARTITION BY c.oid ORDER BY a.attnum), a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+        pg_get_expr(d.adbin, d.adrelid), a.attidentity, a.attgenerated, a.attcollation::regcollation)
+    FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum, ns
+    WHERE c.relnamespace = ns.oid AND c.relkind IN ('r', 'p', 'v', 'm')
+    UNION ALL
+    SELECT format('constraint %s %s %s validated=%s', c.relname, k.conname, pg_get_constraintdef(k.oid), k.convalidated)
+    FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid, ns WHERE c.relnamespace = ns.oid
+    UNION ALL
+    SELECT format('index %s valid=%s', pg_get_indexdef(i.indexrelid), i.indisvalid)
+    FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid, ns WHERE c.relnamespace = ns.oid
+    UNION ALL
+    SELECT format('trigger %s enabled=%s', pg_get_triggerdef(t.oid), t.tgenabled)
+    FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid, ns WHERE c.relnamespace = ns.oid AND NOT t.tgisinternal
+    UNION ALL
+    SELECT format('function %s', pg_get_functiondef(p.oid)) FROM pg_proc p, ns WHERE p.pronamespace = ns.oid AND p.prokind IN ('f', 'p')
+    UNION ALL
+    SELECT format('type %s kind=%s base=%s labels=%s', t.typname, t.typtype, format_type(t.typbasetype, t.typtypmod),
+        (SELECT array_agg(l.enumlabel ORDER BY l.enumsortorder) FROM pg_enum l WHERE l.enumtypid = t.oid))
+    FROM pg_type t, ns WHERE t.typnamespace = ns.oid AND t.typtype IN ('e', 'd', 'r')
+) x ORDER BY line COLLATE "C"`)
+	e.ok(err)
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	e.ok(err)
+	if len(lines) < 100 {
+		e.Fatalf("the list of the schema has only %d lines", len(lines))
+	}
+	return strings.ReplaceAll(strings.Join(lines, "\n"), scanOne[string](e, `SELECT current_schema()::text`), "SCHEMA")
+}
+
+func onlyIn(a, b string) string {
+	other := strings.Split(b, "\n")
+	return strings.Join(slices.DeleteFunc(strings.Split(a, "\n"), func(l string) bool { return slices.Contains(other, l) }), "\n")
+}
+
+// oldTables installs version 1 as it was released, with one session in it, and updates to the given version.
+func oldTables(t *testing.T, version int) storeEnv {
+	t.Helper()
+	pool := storePool(t, 8, nil)
+	e := storeEnv{t, PGX(pool), pool}
+	v1, err := os.ReadFile("testdata/shinkai_v1.sql")
+	e.ok(err)
+	e.sql(string(v1))
+	e.sql(`INSERT INTO shinkai_accounts (id, key_id) VALUES ('01a2bd04-0d1c-7818-a1ac-6e7b4b920fbe', 1)`)
+	e.sql(`INSERT INTO shinkai_sessions (account_id, device_type, slot, id, session_version, device_key, access_hash, expires_at, methods)
+VALUES ('01a2bd04-0d1c-7818-a1ac-6e7b4b920fbe', 'web', 1, '01a2bd04-0d1c-7818-a1ac-6e7b4b920fbf', 1, $1, $2, now() + interval '1 hour', '{pin}')`,
+		make([]byte, 65), rnd())
+	steps, err := loadUpdates()
+	e.ok(err)
+	e.ok(migrate(t.Context(), pool, steps[:version-1]))
+	e.is(scanOne[int](e, `SELECT max(version) FROM shinkai_migrations`), version)
+	return e
+}
+
+// A new install and an install updated from every older version have the same schema, and the update loses no row.
+func TestMigrateUpdates(t *testing.T) {
+	ctx := t.Context()
+	fresh := storeEnv{T: t, pool: storePool(t, 2, nil)}
+	fresh.ok(Migrate(ctx, fresh.pool))
+	want := schemaDump(fresh)
+	_, known, err := SchemaVersions(ctx, fresh.pool)
+	fresh.ok(err)
+	fresh.is(scanOne[int](fresh, `SELECT max(version) FROM shinkai_migrations`), known)
+
+	docs, err := os.ReadFile("../.docs/shinkai_bootstrap.sql")
+	fresh.ok(err)
+	if string(docs) != bootstrapSQL {
+		t.Error(".docs/shinkai_bootstrap.sql must be a copy of pkg/shinkai_bootstrap.sql")
+	}
+
+	for from := 1; from < known; from++ {
+		e := oldTables(t, from)
+		installed, _, err := SchemaVersions(ctx, e.pool)
+		e.ok(err)
+		e.is(installed, from)
+		e.is(e.race(8, func(int) (bool, error) { return true, Migrate(ctx, e.pool) }), 8)
+		e.ok(Migrate(ctx, e.pool))
+		if got := schemaDump(e); got != want {
+			t.Errorf("updated from version %d, the schema is not the one of a new install\nonly updated:\n%s\nonly new:\n%s",
+				from, onlyIn(got, want), onlyIn(want, got))
+		}
+		e.is(scanOne[int](e, `SELECT count(*) FROM shinkai_migrations`), known)
+		e.is(scanOne[int](e, `SELECT count(*) FROM shinkai_sessions`), 1)
+	}
+}
+
+// An update that fails leaves every table as it was, also the steps before the broken one.
+func TestMigrateFailedUpdate(t *testing.T) {
+	steps, err := loadUpdates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps = append(steps, `CREATE TABLE shinkai_broken (id integer); ALTER TABLE shinkai_sessions DROP COLUMN methods; SELECT 1/0`)
+	for _, from := range []int{1, len(steps)} {
+		e := oldTables(t, from)
+		before := schemaDump(e)
+		err := migrate(t.Context(), e.pool, steps)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("version %d", len(steps)+1)) {
+			t.Fatal("a broken update must be refused and named:", err)
+		}
+		e.is(schemaDump(e), before)
+		e.is(scanOne[int](e, `SELECT max(version) FROM shinkai_migrations`), from)
+		e.is(scanOne[string](e, `SELECT methods::text FROM shinkai_sessions`), "{pin}")
+	}
 }
 
 func TestStoreTx(t *testing.T) {
